@@ -1,15 +1,30 @@
 ;(() => {
-  const AMEDAS_TIME = "https://www.jma.go.jp/bosai/amedas/data/latest_time.txt"
-  const AMEDAS_MAP = "https://www.jma.go.jp/bosai/amedas/data/map"
-  const QUAKE_LIST = "https://www.jma.go.jp/bosai/quake/data/list.json"
-  const TSUNAMI_LIST = "https://www.jma.go.jp/bosai/tsunami/data/list.json"
-  const EXTRA_FEED = "https://www.data.jma.go.jp/developer/xml/feed/extra.xml"
-  const FORECAST = "https://www.jma.go.jp/bosai/forecast/data/forecast"
-  const OVERVIEW = "https://www.jma.go.jp/bosai/forecast/data/overview_forecast"
+  "use strict"
+
+  /* ═══ Endpoints ═══════════════════════════════════════════════ */
+
+  const BOSAI = "https://www.jma.go.jp/bosai"
+  const AMEDAS_TIME = `${BOSAI}/amedas/data/latest_time.txt`
+  const AMEDAS_MAP = `${BOSAI}/amedas/data/map`
+  const AMEDAS_POINT = `${BOSAI}/amedas/data/point`
+  const QUAKE_LIST = `${BOSAI}/quake/data/list.json`
+  const TSUNAMI_LIST = `${BOSAI}/tsunami/data/list.json`
+  const FORECAST = `${BOSAI}/forecast/data/forecast`
+  const OVERVIEW = `${BOSAI}/forecast/data/overview_forecast`
+  const FEED_SHORT = "https://www.data.jma.go.jp/developer/xml/feed/extra.xml"
+  const FEED_LONG = "https://www.data.jma.go.jp/developer/xml/feed/extra_l.xml"
   const MAP_STYLE = "https://tiles.openfreemap.org/styles/dark"
-  const VIEW = { lon: 137.15, lat: 36.05, zoom: 4.72 }
-  const WARNING_LINK =
-    /https:\/\/www\.data\.jma\.go\.jp\/developer\/xml\/data\/(\d{14})_0_VPWW53_(\d{6})\.xml/g
+  const WARNING_LINK = /https:\/\/www\.data\.jma\.go\.jp\/developer\/xml\/data\/(\d{14})_0_VPWW53_(\d{6})\.xml/g
+
+  const JAPAN = [[122.6, 24.0], [146.3, 45.6]]
+  const CYCLE_MS = 60_000
+  const WARNING_EVERY = 3 * 60_000
+  const WARNING_LONG_EVERY = 60 * 60_000
+  const FORECAST_EVERY = 20 * 60_000
+  const STORE_KEY = "sokkou:v2"
+  const HOUR = 3_600_000
+
+  /* ═══ Reference tables ════════════════════════════════════════ */
 
   const PREFECTURES = {
     "01": "北海道", "02": "青森", "03": "岩手", "04": "宮城", "05": "秋田", "06": "山形",
@@ -21,6 +36,24 @@
     "37": "香川", "38": "愛媛", "39": "高知", "40": "福岡", "41": "佐賀", "42": "長崎",
     "43": "熊本", "44": "大分", "45": "宮崎", "46": "鹿兒島", "47": "沖繩",
   }
+
+  // アメダス番號的前兩碼是府縣（北海道、沖繩再細分）
+  const AREAS = {
+    "11": "北海道・宗谷", "12": "北海道・上川", "13": "北海道・留萌", "14": "北海道・石狩", "15": "北海道・空知",
+    "16": "北海道・後志", "17": "北海道・鄂霍次克", "18": "北海道・根室", "19": "北海道・釧路", "20": "北海道・十勝",
+    "21": "北海道・膽振", "22": "北海道・日高", "23": "北海道・渡島", "24": "北海道・檜山",
+    "31": "青森", "32": "秋田", "33": "岩手", "34": "宮城", "35": "山形", "36": "福島",
+    "40": "茨城", "41": "栃木", "42": "群馬", "43": "埼玉", "44": "東京", "45": "千葉", "46": "神奈川",
+    "48": "長野", "49": "山梨", "50": "靜岡", "51": "愛知", "52": "岐阜", "53": "三重",
+    "54": "新潟", "55": "富山", "56": "石川", "57": "福井",
+    "60": "滋賀", "61": "京都", "62": "大阪", "63": "兵庫", "64": "奈良", "65": "和歌山",
+    "66": "岡山", "67": "廣島", "68": "島根", "69": "鳥取", "71": "德島", "72": "香川", "73": "愛媛", "74": "高知",
+    "81": "山口", "82": "福岡", "83": "大分", "84": "長崎", "85": "佐賀", "86": "熊本", "87": "宮崎", "88": "鹿兒島",
+    "91": "沖繩本島", "92": "沖繩・大東島", "93": "沖繩・宮古島", "94": "沖繩・八重山",
+  }
+  const AREA_OVERRIDE = { "13011": "11", "15041": "12", "15076": "12", "72176": "71" }
+  const REGION_LABEL = { "50066": "靜岡・山梨" }
+
   const CITIES = [
     { code: "016000", zh: "札幌", lat: 43.064, lon: 141.347 },
     { code: "040000", zh: "仙台", lat: 38.268, lon: 140.869 },
@@ -28,50 +61,62 @@
     { code: "150000", zh: "新潟", lat: 37.916, lon: 139.036 },
     { code: "170000", zh: "金澤", lat: 36.561, lon: 136.656 },
     { code: "230000", zh: "名古屋", lat: 35.181, lon: 136.906 },
+    { code: "260000", zh: "京都", lat: 35.011, lon: 135.768 },
     { code: "270000", zh: "大阪", lat: 34.694, lon: 135.502 },
     { code: "340000", zh: "廣島", lat: 34.396, lon: 132.46 },
     { code: "400000", zh: "福岡", lat: 33.59, lon: 130.401 },
+    { code: "460100", zh: "鹿兒島", lat: 31.596, lon: 130.557 },
     { code: "471000", zh: "那霸", lat: 26.212, lon: 127.679 },
   ]
+  const QUICK_PINS = ["44132", "62078", "14163", "61286", "51106", "82182", "91197", "34392", "56227", "54232"]
+
   const WIND_LABELS = [
     "無風", "東北偏北", "東北", "東北偏東", "東", "東南偏東", "東南", "東南偏南",
     "南", "西南偏南", "西南", "西南偏西", "西", "西北偏西", "西北", "西北偏北", "北",
   ]
   const INTENSITY_ORDER = ["", "0", "1", "2", "3", "4", "5-", "5+", "6-", "6+", "7"]
   const INTENSITY = {
-    "1": ["#e7e8f3", "#242733"],
-    "2": ["#9ec0e6", "#102033"],
-    "3": ["#6fbe6a", "#08210a"],
-    "4": ["#f2e15a", "#2c2508"],
-    "5-": ["#f2b23a", "#2a1c05"],
-    "5+": ["#ef7a2a", "#fff8f3"],
-    "6-": ["#e23b2f", "#fff7f5"],
-    "6+": ["#b41414", "#fff6f4"],
-    "7": ["#7a1f6d", "#fff5fb"],
+    "1": ["#e7e8f3", "#242733"], "2": ["#9ec0e6", "#102033"], "3": ["#6fbe6a", "#08210a"],
+    "4": ["#f2e15a", "#2c2508"], "5-": ["#f2b23a", "#2a1c05"], "5+": ["#ef7a2a", "#1f0e02"],
+    "6-": ["#e23b2f", "#fff7f5"], "6+": ["#b41414", "#fff6f4"], "7": ["#7a1f6d", "#fff5fb"],
   }
-  const SEVERITY_LABEL = {
-    special: "特別警報",
-    warning: "警報",
-    advisory: "注意報",
-    cleared: "解除",
-    info: "資訊",
+  const INTENSITY_SUFFIX = { "5-": "弱", "5+": "強", "6-": "弱", "6+": "強" }
+
+  const LEVELS = {
+    5: { label: "特別警報", tone: "#e3b8ff" },
+    4: { label: "危險警報", tone: "#c77dff" },
+    3: { label: "警報", tone: "#ff5a4e" },
+    2: { label: "注意報", tone: "#f2c94c" },
+    0: { label: "其他", tone: "#a39a8d" },
   }
-  const SEVERITY_TONE = {
-    special: "#c46bd4",
-    warning: "#e23b2f",
-    advisory: "#e0b15a",
-    cleared: "#7f8c86",
-    info: "#c5c0b6",
+  const TSUNAMI = {
+    major: { label: "大津波警報", tone: "#c77dff", alert: "major" },
+    warning: { label: "津波警報", tone: "#ff5a4e", alert: "warning" },
+    advisory: { label: "津波注意報", tone: "#f2c94c", alert: "advisory" },
+    minor: { label: "輕微海面變動", tone: "#7eb8c9" },
+    cleared: { label: "已解除", tone: "#8a9590" },
+    info: { label: "津波資訊", tone: "#a39a8d" },
   }
-  const TSUNAMI_LABEL = {
-    major: "大津波警報",
-    warning: "津波警報",
-    advisory: "津波注意報",
-    minor: "輕微海面變動",
-    cleared: "解除",
-    info: "津波資訊",
+
+  const RAIN_COLORS = ["#dce9ff", "#8cc4ff", "#3d93ff", "#2f5bff", "#f5e14a", "#f79b38", "#ef3e36", "#c2378c"]
+  const SCALES = {
+    temp: {
+      title: "氣溫", unit: "°C", prop: "temp",
+      steps: [-10, -5, 0, 5, 10, 15, 20, 25, 30, 35],
+      colors: ["#a58cff", "#7b8dff", "#4aa8ff", "#9fe3f0", "#8ddc9b", "#d6e46a", "#f7d154", "#f7a04a", "#ef6640", "#d93552", "#b8429f"],
+    },
+    rain: { title: "1 小時雨量", unit: "mm", prop: "rain", steps: [1, 5, 10, 20, 30, 50, 80], colors: RAIN_COLORS },
+    rain24: { title: "24 小時雨量", unit: "mm", prop: "rain24", steps: [10, 30, 50, 100, 150, 200, 300], colors: RAIN_COLORS },
+    wind: { title: "風速", unit: "m/s", prop: "wind", steps: [5, 10, 15, 20, 25], colors: ["#d8dde6", "#5fa8ff", "#f5e14a", "#f79b38", "#ef3e36", "#c2378c"] },
+    snow: {
+      title: "積雪深", unit: "cm", prop: "snow",
+      steps: [5, 20, 50, 100, 150, 200],
+      colors: ["#e6f0ff", "#b3d4ff", "#7fb0ff", "#5b7cff", "#8a5cf0", "#c04fd0", "#ff5fa8"],
+    },
   }
+
   const TABS = [
+    ["pins", "關注"],
     ["quake", "地震"],
     ["warning", "警報"],
     ["weather", "天氣"],
@@ -79,55 +124,154 @@
   ]
   const LAYERS = [
     ["temp", "氣溫"],
-    ["rain", "雨"],
+    ["rain", "雨量"],
     ["wind", "風"],
+    ["snow", "積雪"],
     ["quake", "地震"],
   ]
-  const GLYPH = {
-    sun: `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="5" fill="#e0b15a"/><g stroke="#e0b15a" stroke-width="1.6" stroke-linecap="round"><path d="M16 4v3M16 25v3M4 16h3M25 16h3M7.5 7.5l2 2M22.5 22.5l2 2M24.5 7.5l-2 2M9.5 22.5l-2 2"/></g></svg>`,
-    rain: `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M10 18h12a5 5 0 0 0 .4-10 7 7 0 0 0-13.4 2A4 4 0 0 0 10 18z" fill="#c9d5df"/><path d="M12 21l-1 4M17 21l-1 4M22 21l-1 4" stroke="#7eb8c9" stroke-width="1.6" stroke-linecap="round"/></svg>`,
-    snow: `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M10 16h12a5 5 0 0 0 .4-10 7 7 0 0 0-13.4 2A4 4 0 0 0 10 16z" fill="#d5dde6"/><path d="M12 22v4M16 21v5M20 22v4" stroke="#f4efe6" stroke-width="1.6" stroke-linecap="round"/></svg>`,
-    cloud: `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 20h14a5 5 0 0 0 .3-10 7.5 7.5 0 0 0-14.4 2.2A4.2 4.2 0 0 0 9 20z" fill="#c5c0b6"/></svg>`,
-    unknown: `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="6" fill="none" stroke="#c5c0b6" stroke-width="1.6"/></svg>`,
+  const RANKS = [
+    ["cold", "低溫"],
+    ["hot", "高溫"],
+    ["wind", "風"],
+    ["rain", "雨"],
+    ["snow", "積雪"],
+  ]
+
+  // 天氣代碼 → 中文（主天氣 + 時/短暫/轉）。表外代碼退回氣象廳原文。
+  const WX_ZH = {
+    100: "晴", 101: "晴時多雲", 102: "晴短暫雨", 103: "晴時有雨", 104: "晴短暫雪", 105: "晴時有雪",
+    106: "晴短暫雨或雪", 107: "晴時有雨或雪", 108: "晴短暫雷雨", 110: "晴轉時多雲", 111: "晴轉多雲",
+    112: "晴轉短暫雨", 113: "晴轉時有雨", 114: "晴轉雨", 115: "晴轉短暫雪", 116: "晴轉時有雪", 117: "晴轉雪",
+    118: "晴轉雨或雪", 119: "晴轉雷雨",
+    200: "多雲", 201: "多雲時晴", 202: "多雲短暫雨", 203: "多雲時有雨", 204: "多雲短暫雪", 205: "多雲時有雪",
+    206: "多雲短暫雨或雪", 207: "多雲時有雨或雪", 208: "多雲短暫雷雨", 209: "霧", 210: "多雲轉時晴", 211: "多雲轉晴",
+    212: "多雲轉短暫雨", 213: "多雲轉時有雨", 214: "多雲轉雨", 215: "多雲轉短暫雪", 216: "多雲轉時有雪",
+    217: "多雲轉雪", 218: "多雲轉雨或雪", 219: "多雲轉雷雨",
+    300: "雨", 301: "雨時晴", 302: "雨時停", 303: "雨時有雪", 304: "雨或雪", 306: "大雨", 308: "暴風雨",
+    309: "雨短暫雪", 311: "雨轉晴", 313: "雨轉多雲", 314: "雨轉時有雪", 315: "雨轉雪", 316: "雨或雪轉晴", 317: "雨或雪轉多雲",
+    400: "雪", 401: "雪時晴", 402: "雪時停", 403: "雪時有雨", 405: "大雪", 406: "風雪強", 407: "暴風雪",
+    409: "雪短暫雨", 411: "雪轉晴", 413: "雪轉多雲", 414: "雪轉雨",
   }
+
+  // 繁體／簡體／舊字 → 日本新字，讓「廣島」「鹿兒島」「濱松」也找得到測站
+  const VARIANTS =
+    "廣広濱浜兒児澤沢邊辺邉辺瀨瀬櫻桜龍竜齋斎齊斉嶋島縣県壽寿榮栄萬万來来國国驛駅鐵鉄豐豊德徳黑黒靜静繩縄關関鄉郷稻稲狹狭戶戸淺浅" +
+    "莊荘藏蔵氣気輕軽澀渋會会檜桧條条與与樂楽發発灣湾實実寶宝對対峽峡嶽岳帶帯彌弥惠恵收収晝昼曉暁歐欧殘残溫温滿満瀧滝燈灯" +
+    "燒焼畫画當当眞真穗穂經経綠緑總総聲声臺台舍舎處処衞衛覺覚觀観證証讀読變変豫予賣売轉転遲遅醫医釋釈險険隱隠雙双雜雑靈霊" +
+    "顯顕餘余驅駆體体鹽塩麥麦黃黄點点圓円團団圖図增増壓圧壯壮彥彦橫横檢検歸帰歷歴溪渓濕湿瀉潟爭争獨独禮礼稱称粹粋絕絶繪絵學学" +
+    "舊旧吳呉內内峯峰渕淵﨑崎㟢崎鷗鴎岡岡" +
+    "东東长長冈岡岛島广広滨浜泽沢边辺濑瀬樱桜龙竜县県泷滝丰豊绳縄鸟鳥门門马馬宫宮汤湯鹤鶴纪紀轮輪别別关関间間车車龟亀户戸卫衛" +
+    "爱愛冲沖仓倉叶葉阳陽荣栄发発乐楽历歴驿駅铁鉄乡郷稻稲庄荘藏蔵气気轻軽涩渋会会条条与与湾湾实実宝宝对対峡峡带帯弥弥恵恵欧欧" +
+    "残残温温满満灯灯烧焼画画当当穗穂经経绿緑总総声声处処觉覚观観证証读読变変卖売转転迟遅医医释釈险険隐隠双双杂雑灵霊显顕驱駆" +
+    "盐塩麦麦黄黄点点圆円团団图図压圧检検归帰溪渓湿湿泻潟争争独独礼礼称称绝絶绘絵学学旧旧吴呉内内峰峰渊淵鸥鴎"
+  const VARIANT_MAP = new Map()
+  for (let i = 0; i + 1 < VARIANTS.length; i += 2) VARIANT_MAP.set(VARIANTS[i], VARIANTS[i + 1])
+
+  /* ═══ Preferences ═════════════════════════════════════════════ */
+
+  function loadPrefs() {
+    try {
+      const value = JSON.parse(localStorage.getItem(STORE_KEY) || "{}")
+      return value && typeof value === "object" ? value : {}
+    } catch {
+      return {}
+    }
+  }
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(
+        STORE_KEY,
+        JSON.stringify({
+          pins: state.pins,
+          tab: state.tab,
+          layer: state.layer,
+          rainMode: state.rainMode,
+          rank: state.rank,
+          cityCode: state.cityCode,
+        }),
+      )
+    } catch {
+      /* 私密模式或容量不足時不記憶 */
+    }
+  }
+
+  const prefs = loadPrefs()
+  const validTab = (id) => TABS.some(([key]) => key === id)
+  const validLayer = (id) => LAYERS.some(([key]) => key === id)
 
   const state = {
     catalog: null,
+    index: new Map(),
+    parts: null,
     report: null,
-    layer: "temp",
+    pins: Array.isArray(prefs.pins) ? prefs.pins.filter((id) => typeof id === "string").slice(0, 40) : [],
+    layer: validLayer(prefs.layer) ? prefs.layer : "temp",
+    rainMode: prefs.rainMode === "24h" ? "24h" : "1h",
+    rank: RANKS.some(([key]) => key === prefs.rank) ? prefs.rank : "wind",
+    cityCode: CITIES.some((city) => city.code === prefs.cityCode) ? prefs.cityCode : "130000",
     tab: "quake",
     quakeFilter: "all",
+    warnFilter: "all",
+    openQuake: null,
     selected: null,
     query: "",
     mapQuery: "",
-    cityCode: "130000",
+    suggestIndex: -1,
     refreshing: false,
     refreshError: null,
-    sourceFocus: "amedas",
     pendingExtra: true,
+    loaded: { warning: 0, forecast: 0 },
+    lastRefresh: 0,
+    nextRefresh: 0,
+    paused: false,
+    trend: null,
+    pendingSelect: null,
+    healthOpen: false,
     now: Date.now(),
   }
+  state.tab = validTab(prefs.tab) ? prefs.tab : state.pins.length ? "pins" : "quake"
 
   let map = null
   let mapReady = false
+  let labelFont = ["Noto Sans Regular"]
   let pulse = null
+  let meMarker = null
   let generation = 0
+  let refreshTimer = 0
+  let toastTimer = 0
+  const narrowQuery = window.matchMedia("(max-width: 959px)")
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
+  const hoverCapable = window.matchMedia("(hover: hover) and (pointer: fine)")
+
+  /* ═══ DOM helpers ═════════════════════════════════════════════ */
 
   const $ = (id) => document.getElementById(id)
 
   function h(tag, props, ...kids) {
     const node = document.createElement(tag)
-    if (props) {
-      for (const [key, value] of Object.entries(props)) {
-        if (value == null || value === false) continue
-        if (key === "class") node.className = value
-        else if (key === "text") node.textContent = String(value)
-        else if (key.startsWith("on")) node.addEventListener(key.slice(2), value)
-        else node.setAttribute(key, value === true ? "" : String(value))
-      }
-    }
+    setProps(node, props)
     for (const kid of kids) append(node, kid)
     return node
+  }
+
+  function s(tag, props, ...kids) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag)
+    setProps(node, props)
+    for (const kid of kids) append(node, kid)
+    return node
+  }
+
+  function setProps(node, props) {
+    if (!props) return
+    for (const [key, value] of Object.entries(props)) {
+      if (value == null || value === false) continue
+      if (key === "class") node.setAttribute("class", value)
+      else if (key === "text") node.textContent = String(value)
+      else if (key === "html") node.innerHTML = value
+      else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2), value)
+      else node.setAttribute(key, value === true ? "" : String(value))
+    }
   }
 
   function append(node, kid) {
@@ -143,88 +287,170 @@
     while (node.firstChild) node.removeChild(node.firstChild)
   }
 
+  const ICONS = {
+    star: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
+    close: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+    search: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>',
+  }
+
+  function icon(name) {
+    const wrap = document.createElement("template")
+    wrap.innerHTML = ICONS[name]
+    return wrap.content.firstChild
+  }
+
+  /* ═══ Formatting ═════════════════════════════════════════════ */
+
+  const pad = (n) => String(n).padStart(2, "0")
+  const WEEK = ["日", "一", "二", "三", "四", "五", "六"]
+
   function fmt(value, digits = 1) {
     if (value == null || !Number.isFinite(value)) return "—"
-    return value.toFixed(digits)
+    const text = value.toFixed(digits)
+    return text === "-0.0" || text === "-0" ? text.slice(1) : text.replace("-", "−")
   }
 
-  function formatClock(date, timeZone) {
-    return new Intl.DateTimeFormat("en-GB", {
-      timeZone,
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: "h23",
-    }).format(date)
+  function toMs(input) {
+    if (typeof input === "number") return input
+    if (input instanceof Date) return input.getTime()
+    return Date.parse(input)
   }
 
-  function formatDate(date, timeZone) {
-    return new Intl.DateTimeFormat("zh-Hant", {
-      timeZone,
-      month: "long",
-      day: "numeric",
-      weekday: "short",
-    }).format(date)
+  function jst(input) {
+    const ms = toMs(input)
+    if (!Number.isFinite(ms)) return null
+    const d = new Date(ms + 9 * HOUR)
+    return {
+      y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(),
+      h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds(), wd: d.getUTCDay(),
+    }
   }
 
-  function formatAgo(iso, now = state.now) {
-    const time = Date.parse(iso)
-    if (!Number.isFinite(time)) return "時間不明"
-    const minutes = Math.round((now - time) / 60000)
+  function jstStamp(input) {
+    const p = jst(input)
+    return `${p.y}${pad(p.mo)}${pad(p.d)}${pad(p.h)}${pad(p.mi)}${pad(p.s)}`
+  }
+
+  function stampToMs(stamp) {
+    const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(stamp)
+    if (!m) return Number.NaN
+    return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 9, +m[5], +m[6])
+  }
+
+  function dayKey(input) {
+    const p = jst(input)
+    return p ? `${p.y}-${pad(p.mo)}-${pad(p.d)}` : ""
+  }
+
+  function keyDiff(a, b) {
+    const [ya, ma, da] = a.split("-").map(Number)
+    const [yb, mb, db] = b.split("-").map(Number)
+    return Math.round((Date.UTC(ya, ma - 1, da) - Date.UTC(yb, mb - 1, db)) / 86_400_000)
+  }
+
+  function hhmm(input) {
+    const p = jst(input)
+    return p ? `${pad(p.h)}:${pad(p.mi)}` : "--:--"
+  }
+
+  function mdhm(input) {
+    const p = jst(input)
+    return p ? `${p.mo}/${p.d} ${pad(p.h)}:${pad(p.mi)}` : "時間不明"
+  }
+
+  function dayName(key, today = dayKey(state.now)) {
+    const diff = keyDiff(key, today)
+    if (diff === 0) return "今天"
+    if (diff === 1) return "明天"
+    if (diff === -1) return "昨天"
+    const [y, m, d] = key.split("-").map(Number)
+    return `週${WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}`
+  }
+
+  function dayTitle(key, today = dayKey(state.now)) {
+    const [y, m, d] = key.split("-").map(Number)
+    const week = WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]
+    const diff = keyDiff(key, today)
+    const prefix = diff === 0 ? "今天　" : diff === -1 ? "昨天　" : ""
+    return `${prefix}${m} 月 ${d} 日　週${week}`
+  }
+
+  function formatAgo(input, now = state.now) {
+    const ms = toMs(input)
+    if (!Number.isFinite(ms)) return "時間不明"
+    const minutes = Math.round((now - ms) / 60000)
     if (Math.abs(minutes) < 1) return "剛剛"
-    if (minutes < 0) return formatAbsolute(iso)
+    if (minutes < 0) return mdhm(ms)
     if (minutes < 60) return `${minutes} 分鐘前`
     const hours = Math.round(minutes / 60)
     if (hours < 24) return `${hours} 小時前`
     return `${Math.round(hours / 24)} 天前`
   }
 
-  function formatAbsolute(iso) {
-    const date = new Date(iso)
-    if (Number.isNaN(date.getTime())) return "時間不明"
-    const parts = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Tokyo",
-      month: "numeric",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    }).formatToParts(date)
-    const pick = (type) => parts.find((part) => part.type === type)?.value ?? ""
-    return `${pick("day")}/${pick("month")} ${pick("hour")}:${pick("minute")}`
+  function ago(input) {
+    return h("span", { "data-ago": new Date(toMs(input)).toISOString(), text: formatAgo(input) })
   }
 
-  function jstStamp(date) {
-    const parts = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Tokyo",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: "h23",
-    }).formatToParts(date)
-    const pick = (type) => parts.find((part) => part.type === type)?.value ?? "00"
-    return `${pick("year")}${pick("month")}${pick("day")}${pick("hour")}${pick("minute")}${pick("second")}`
-  }
-
-  function clockJst(iso) {
-    const date = new Date(iso)
-    if (Number.isNaN(date.getTime())) return iso
-    return new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Tokyo",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    }).format(date)
+  function fmtKm(km) {
+    if (km < 10) return `${km.toFixed(1)} 公里`
+    return `${Math.round(km).toLocaleString("en-US")} 公里`
   }
 
   function errorMessage(error) {
     if (error && error.name === "AbortError") return "連線逾時"
-    if (error instanceof Error) return error.message.slice(0, 180)
+    if (error instanceof Error) return error.message.slice(0, 160)
     return "取資料失敗"
   }
+
+  /* ═══ Search normalisation ═══════════════════════════════════ */
+
+  function canon(text) {
+    let out = String(text ?? "").normalize("NFKC").toLowerCase()
+    out = out.replace(/[\u3041-\u3096]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60))
+    let mapped = ""
+    for (const ch of out) mapped += VARIANT_MAP.get(ch) ?? ch
+    return mapped.replace(/[\s・･\-–—'’.]/g, "")
+  }
+
+  function regionOf(id) {
+    return REGION_LABEL[id] ?? AREAS[AREA_OVERRIDE[id] ?? id.slice(0, 2)] ?? ""
+  }
+
+  function buildIndex(catalog) {
+    const index = new Map()
+    for (const [id, row] of Object.entries(catalog)) {
+      const [name, en, kana] = row
+      const region = regionOf(id)
+      index.set(id, { name: canon(name), en: canon(en), kana: canon(kana), region: canon(region) })
+    }
+    return index
+  }
+
+  function searchStations(query, limit = 12) {
+    const needle = canon(query)
+    if (!needle || !state.report) return []
+    const scored = []
+    for (const station of state.report.stations) {
+      const key = state.index.get(station.id)
+      if (!key) continue
+      let score = -1
+      if (key.name === needle) score = 100
+      else if (key.name.startsWith(needle)) score = 82
+      else if (key.en === needle) score = 80
+      else if (key.name.includes(needle)) score = 64
+      else if (key.en.startsWith(needle) || key.kana.startsWith(needle)) score = 58
+      else if (key.kana.includes(needle) || key.en.includes(needle)) score = 46
+      else if (key.region.includes(needle)) score = 30
+      if (score < 0) continue
+      if (station.major) score += 6
+      if (station.temp != null) score += 2
+      scored.push([score, station])
+    }
+    scored.sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name, "ja"))
+    return scored.slice(0, limit).map((entry) => entry[1])
+  }
+
+  /* ═══ Network ════════════════════════════════════════════════ */
 
   async function getText(url, timeoutMs = 12000) {
     const ctrl = new AbortController()
@@ -238,24 +464,46 @@
     }
   }
 
-  function observationPair(value) {
+  async function mapPool(items, limit, task) {
+    const results = new Array(items.length)
+    let cursor = 0
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (cursor < items.length) {
+        const index = cursor
+        cursor += 1
+        results[index] = await task(items[index], index)
+      }
+    })
+    await Promise.all(workers)
+    return results
+  }
+
+  /* ═══ Parsing helpers ════════════════════════════════════════ */
+
+  // [值, 品質旗標]；0 正常、1 準正常、4 資料數不足可用，2 疑問值、3 不適用、5–7 欠測一律不用
+  function obs(value) {
     if (!Array.isArray(value)) return null
-    const reading = value[0]
-    return typeof reading === "number" && Number.isFinite(reading) ? reading : null
+    const [reading, flag] = value
+    if (typeof reading !== "number" || !Number.isFinite(reading)) return null
+    if (flag != null && flag !== 0 && flag !== 1 && flag !== 4) return null
+    return reading
+  }
+
+  function num(value) {
+    if (value == null || value === "") return null
+    const n = Number(value)
+    return Number.isFinite(n) ? n : null
   }
 
   function windFromCode(code) {
-    if (code == null || !Number.isInteger(code) || code < 0 || code > 16) {
-      return { label: "風向不明", fromDeg: null }
-    }
+    if (code == null || !Number.isInteger(code) || code < 0 || code > 16) return { label: "風向不明", fromDeg: null }
     if (code === 0) return { label: WIND_LABELS[0], fromDeg: null }
     return { label: WIND_LABELS[code], fromDeg: code === 16 ? 0 : code * 22.5 }
   }
 
-  function downwindBearing(code) {
+  function downwind(code) {
     const { fromDeg } = windFromCode(code)
-    if (fromDeg == null) return -1
-    return (fromDeg + 180) % 360
+    return fromDeg == null ? -1 : (fromDeg + 180) % 360
   }
 
   function parseCod(cod) {
@@ -295,23 +543,12 @@
     return index < 0 ? 0 : index
   }
 
-  function prefectureName(code) {
-    return PREFECTURES[String(code).padStart(2, "0")] ?? `分區 ${code}`
-  }
-
-  function severityFromNames(names) {
-    if (names.some((name) => name.includes("特別警報"))) return "special"
-    if (names.some((name) => name.includes("警報"))) return "warning"
-    if (names.some((name) => name.includes("注意報"))) return "advisory"
-    if (names.length === 0) return "cleared"
-    return "info"
-  }
-
-  function kindRank(name) {
-    if (name.includes("特別警報")) return 0
-    if (name.includes("警報")) return 1
+  function kindLevel(name) {
+    if (name.includes("特別警報")) return 5
+    if (name.includes("危険警報") || name.includes("危險警報")) return 4
+    if (name.includes("警報")) return 3
     if (name.includes("注意報")) return 2
-    return 3
+    return 0
   }
 
   function classifyTsunami(texts) {
@@ -325,132 +562,248 @@
     return "info"
   }
 
-  function slotIndex(times, nowMs) {
-    let index = 0
-    for (let i = 0; i < times.length; i += 1) {
-      const time = Date.parse(times[i])
-      if (Number.isFinite(time) && time <= nowMs) index = i
+  function slotAt(slots, nowMs) {
+    let pick = slots[0] ?? null
+    for (const slot of slots) {
+      const time = Date.parse(slot.t)
+      if (Number.isFinite(time) && time <= nowMs) pick = slot
     }
-    return index
+    return pick
   }
 
-  function finiteNumbers(values) {
-    if (!Array.isArray(values)) return []
-    return values.map((value) => Number(value)).filter((value) => Number.isFinite(value))
+  function distanceKm(lat1, lon1, lat2, lon2) {
+    const rad = Math.PI / 180
+    const dLat = (lat2 - lat1) * rad
+    const dLon = (lon2 - lon1) * rad
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2
+    return 12742 * Math.asin(Math.min(1, Math.sqrt(a)))
   }
 
-  function kata(text) {
-    return text.replace(/[\u3041-\u3096]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60))
+  function nearest(lat, lon, count, accept = () => true, exclude = null) {
+    const list = []
+    for (const station of state.report?.stations ?? []) {
+      if (station.id === exclude || !accept(station)) continue
+      list.push({ station, km: distanceKm(lat, lon, station.lat, station.lon) })
+    }
+    list.sort((a, b) => a.km - b.km)
+    return list.slice(0, count)
   }
 
-  function stationMatches(station, query) {
-    const needle = kata(query.trim().toLowerCase())
-    if (!needle) return false
-    return [station.name, station.en, station.kana].some((value) => kata(String(value).toLowerCase()).includes(needle))
+  /* ═══ Weather glyphs ═════════════════════════════════════════ */
+
+  const CLOUD = '<path d="M9 23h14.5a5.5 5.5 0 0 0 .6-10.97A8 8 0 0 0 8.7 13.6 4.8 4.8 0 0 0 9 23z" fill="#cfc8bd"/>'
+  const GLYPH = {
+    sun: '<circle cx="16" cy="16" r="6" fill="#f6c453"/><g stroke="#f6c453" stroke-width="2" stroke-linecap="round"><path d="M16 3.5v3M16 25.5v3M3.5 16h3M25.5 16h3M7.2 7.2l2.1 2.1M22.7 22.7l2.1 2.1M24.8 7.2l-2.1 2.1M9.3 22.7l-2.1 2.1"/></g>',
+    cloud: CLOUD,
+    rain: `<g transform="translate(0 -4)">${CLOUD}</g><path d="M11.5 23.5l-1.6 4M17 23.5l-1.6 4M22.5 23.5l-1.6 4" stroke="#74b6ff" stroke-width="2.2" stroke-linecap="round"/>`,
+    snow: `<g transform="translate(0 -4)">${CLOUD}</g><g fill="#f4efe6"><circle cx="11" cy="25.5" r="1.7"/><circle cx="16.5" cy="27.5" r="1.7"/><circle cx="22" cy="25.5" r="1.7"/></g>`,
+    fog: '<g stroke="#cfc8bd" stroke-width="2.4" stroke-linecap="round"><path d="M6 11h20M4 16h18M8 21h20"/></g>',
+    unknown: '<circle cx="16" cy="16" r="6" fill="none" stroke="#a39a8d" stroke-width="1.8"/>',
   }
 
-  function depthLabel(km) {
-    if (km == null) return "深度不明"
-    if (km <= 0) return "很淺"
-    return `深度 ${fmt(km, km < 10 ? 1 : 0)} km`
+  function wxParts(code, text = "") {
+    const c = Number(code)
+    if (c === 209 || /^霧/.test(text)) return { primary: "fog", secondary: null }
+    const primary = { 1: "sun", 2: "cloud", 3: "rain", 4: "snow" }[Math.floor(c / 100)] ?? "unknown"
+    const label = WX_ZH[c] ?? ""
+    const rest = label ? label.slice(label.startsWith("多雲") ? 2 : 1) : String(text).replace(/^\S+\s*/, "")
+    const has = (zh, ja) => rest.includes(zh) || (ja && rest.includes(ja))
+    let secondary = null
+    if (primary !== "snow" && has("雪")) secondary = "snow"
+    else if (primary !== "rain" && has("雨")) secondary = "rain"
+    else if (primary !== "sun" && has("晴")) secondary = "sun"
+    else if (primary !== "cloud" && (has("雲") || has("くもり", "曇"))) secondary = "cloud"
+    return { primary, secondary }
   }
 
-  function weatherKind(code) {
-    const group = Math.floor(Number(code) / 100)
-    if (group === 1) return "sun"
-    if (group === 2) return "cloud"
-    if (group === 3) return "rain"
-    if (group === 4) return "snow"
-    return "unknown"
+  function wxText(code, text) {
+    return WX_ZH[Number(code)] ?? cleanJa(text) ?? ""
   }
 
-  function glyph(code) {
-    const node = h("span", { class: "glyph", "aria-hidden": "true" })
-    node.innerHTML = GLYPH[weatherKind(code)]
-    return node
+  function cleanJa(text) {
+    return String(text ?? "").replace(/[\u3000\s]+/g, " ").trim()
   }
 
-  function badge(maxi, compact) {
-    const tone = INTENSITY[maxi] ?? ["#3c342c", "#f4efe6"]
+  function glyph(code, text, small = false) {
+    const { primary, secondary } = wxParts(code, text)
+    let inner = GLYPH[primary]
+    if (secondary) {
+      inner =
+        `<g transform="translate(-1.5 -1.5) scale(.86)">${inner}</g>` +
+        `<g transform="translate(16.5 16.5) scale(.5)"><circle cx="16" cy="16" r="15.5" fill="#1a1612"/>${GLYPH[secondary]}</g>`
+    }
     return h("span", {
-      class: compact ? "badge sm" : "badge",
-      style: `background:${tone[0]};color:${tone[1]}`,
-      text: maxi || "—",
+      class: small ? "glyph sm" : "glyph",
+      "aria-hidden": "true",
+      html: `<svg viewBox="0 0 32 32">${inner}</svg>`,
     })
   }
 
-  async function mapPool(items, limit, task) {
-    const results = new Array(items.length)
-    let cursor = 0
-    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (cursor < items.length) {
-        const index = cursor
-        cursor += 1
-        results[index] = await task(items[index])
-      }
-    })
-    await Promise.all(workers)
-    return results
+  /* ═══ Small visual atoms ═════════════════════════════════════ */
+
+  function colorFor(scale, value) {
+    if (value == null || !Number.isFinite(value)) return null
+    let i = 0
+    while (i < scale.steps.length && value >= scale.steps[i]) i += 1
+    return scale.colors[i]
   }
 
-  async function loadAmedas() {
+  function stepExpr(scale, prop) {
+    const expr = ["step", ["get", prop], scale.colors[0]]
+    scale.steps.forEach((stop, i) => expr.push(stop, scale.colors[i + 1]))
+    return expr
+  }
+
+  function qBadge(maxi, small = false) {
+    if (!maxi || !INTENSITY[maxi]) {
+      return h("span", { class: `qb${small ? " sm" : ""} none`, title: "沒有觀測到震度", text: "—" })
+    }
+    const [bg, fg] = INTENSITY[maxi]
+    const digit = maxi.replace(/[+-]/, "")
+    const suffix = INTENSITY_SUFFIX[maxi]
+    return h(
+      "span",
+      { class: `qb${small ? " sm" : ""}`, style: `background:${bg};color:${fg}`, title: `最大震度 ${intensityLabel(maxi)}` },
+      h("span", { class: "stack" }, digit, suffix ? h("small", { text: suffix }) : null),
+    )
+  }
+
+  function intensityLabel(maxi) {
+    if (!maxi) return "不明"
+    const suffix = INTENSITY_SUFFIX[maxi]
+    return suffix ? `${maxi.replace(/[+-]/, "")}${suffix}` : maxi
+  }
+
+  function lvTag(level, text, title) {
+    return h("span", { class: `lv lv-${level}`, title: title || null }, text)
+  }
+
+  function kindTag(name) {
+    const level = kindLevel(name)
+    const match = /^レベル(\d)/.exec(name)
+    const label = name.replace(/^レベル\d/, "")
+    return h("span", { class: `lv lv-${level}` }, match ? h("b", { text: match[1] }) : null, label)
+  }
+
+  function windArrow(code) {
+    const bearing = downwind(code)
+    if (bearing < 0) return null
+    return h("span", {
+      class: "arrow",
+      "aria-hidden": "true",
+      html: `<svg viewBox="0 0 12 12" style="transform:rotate(${bearing}deg)"><path d="M6 1.2 9.2 7H6.9v3.8H5.1V7H2.8z" fill="currentColor"/></svg>`,
+    })
+  }
+
+  /* ═══ Loaders ════════════════════════════════════════════════ */
+
+  const snowCache = { stamp: "", values: null }
+
+  function hourStampOf(iso) {
+    const ms = toMs(iso)
+    return jstStamp(ms - (ms % HOUR))
+  }
+
+  function snowOf(id) {
+    const amedasAt = state.report?.amedasAt
+    if (!amedasAt || snowCache.stamp !== hourStampOf(amedasAt)) return null
+    return snowCache.values?.get(id) ?? null
+  }
+
+  function snowReady() {
+    const amedasAt = state.report?.amedasAt
+    return Boolean(amedasAt && snowCache.stamp === hourStampOf(amedasAt))
+  }
+
+  function readSnow(raw, stamp) {
+    const values = new Map()
+    for (const [id, row] of Object.entries(raw)) {
+      const depth = obs(row.snow)
+      if (depth != null) values.set(id, depth)
+    }
+    if (values.size > 0) {
+      snowCache.stamp = stamp
+      snowCache.values = values
+    }
+  }
+
+  let snowLoading = null
+  function ensureSnow() {
+    const amedasAt = state.report?.amedasAt
+    if (!amedasAt || snowReady() || snowLoading) return
+    const stamp = hourStampOf(amedasAt)
+    snowLoading = getText(`${AMEDAS_MAP}/${stamp}.json`, 12000)
+      .then((text) => {
+        readSnow(JSON.parse(text), stamp)
+        if (!snowReady()) snowCache.stamp = stamp
+      })
+      .catch(() => {
+        snowCache.stamp = stamp
+        snowCache.values = new Map()
+      })
+      .finally(() => {
+        snowLoading = null
+        paint()
+      })
+  }
+
+  async function loadAmedas(prev) {
     try {
       const latest = (await getText(AMEDAS_TIME, 8000)).trim()
+      if (prev?.latest === latest && prev.stations.length > 0) return { ...prev, source: { ...prev.source, ok: true } }
       let cursor = new Date(latest)
       if (Number.isNaN(cursor.getTime())) throw new Error("觀測時刻無法讀取")
-      let mapJson = null
+      let raw = null
       let used = cursor
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        const stamp = jstStamp(cursor)
         try {
-          mapJson = JSON.parse(await getText(`${AMEDAS_MAP}/${stamp}.json`, 12000))
+          raw = JSON.parse(await getText(`${AMEDAS_MAP}/${jstStamp(cursor)}.json`, 12000))
           used = cursor
           break
         } catch {
           cursor = new Date(cursor.getTime() - 10 * 60 * 1000)
         }
       }
-      if (!mapJson) throw new Error("測站分布圖暫時取不到")
+      if (!raw) throw new Error("測站分布圖暫時取不到")
+      if (jst(used).mi === 0) readSnow(raw, jstStamp(used))
       const stations = []
-      for (const [id, obs] of Object.entries(mapJson)) {
+      for (const [id, row] of Object.entries(raw)) {
         const meta = state.catalog[id]
         if (!meta) continue
         const [name, en, kana, lat, lon, alt] = meta
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
         stations.push({
-          id,
-          name,
-          en,
-          kana,
-          lat,
-          lon,
-          alt,
-          temp: observationPair(obs.temp),
-          humidity: observationPair(obs.humidity),
-          wind: observationPair(obs.wind),
-          windDir: observationPair(obs.windDirection),
-          rain1h: observationPair(obs.precipitation1h),
-          rain10m: observationPair(obs.precipitation10m),
-          pressure: observationPair(obs.pressure),
+          id, name, en, kana, lat, lon, alt,
+          region: regionOf(id),
+          major: Array.isArray(row.pressure),
+          temp: obs(row.temp),
+          humidity: obs(row.humidity),
+          wind: obs(row.wind),
+          windDir: obs(row.windDirection),
+          rain10m: obs(row.precipitation10m),
+          rain1h: obs(row.precipitation1h),
+          rain24h: obs(row.precipitation24h),
+          pressure: obs(row.normalPressure) ?? obs(row.pressure),
+          sun1h: obs(row.sun1h),
         })
       }
       const at = used.toISOString()
       return {
+        latest,
         at,
         stations,
         source: {
           id: "amedas",
           label: "測站",
           ok: stations.length > 0,
-          detail: stations.length > 0 ? `アメダス ${clockJst(at)} · ${stations.length} 站` : "這一時刻沒有可定位的測站",
+          detail: stations.length > 0 ? `アメダス ${hhmm(at)} 觀測，${stations.length.toLocaleString("en-US")} 站` : "這一時刻沒有可定位的測站",
         },
       }
     } catch (error) {
-      return {
-        at: null,
-        stations: [],
-        source: { id: "amedas", label: "測站", ok: false, detail: errorMessage(error) },
+      if (prev?.stations.length) {
+        return { ...prev, source: { ...prev.source, ok: false, detail: `更新失敗（${errorMessage(error)}），顯示 ${hhmm(prev.at)} 的資料` } }
       }
+      return { latest: null, at: null, stations: [], source: { id: "amedas", label: "測站", ok: false, detail: errorMessage(error) } }
     }
   }
 
@@ -459,16 +812,15 @@
     if (!point) return null
     const magnitude = Number(row.mag)
     const prefs = (row.int ?? [])
-      .map((item) => ({ name: prefectureName(String(item.code ?? "")), maxi: String(item.maxi ?? "") }))
+      .map((item) => ({ name: PREFECTURES[String(item.code ?? "").padStart(2, "0")] ?? `分區 ${item.code}`, maxi: String(item.maxi ?? "") }))
       .filter((item) => item.maxi)
       .sort((a, b) => intensityRank(b.maxi) - intensityRank(a.maxi))
-      .slice(0, 4)
     return {
-      id: row.eid,
+      id: String(row.eid),
       time: row.at || row.rdt || "",
       name: row.anm || "震源不明",
       nameEn: row.en_anm || "",
-      mag: Number.isFinite(magnitude) ? magnitude : null,
+      mag: row.mag !== "" && Number.isFinite(magnitude) ? magnitude : null,
       depthKm: point.depthKm,
       maxi: row.maxi || "",
       lat: point.lat,
@@ -477,20 +829,20 @@
     }
   }
 
-  async function loadQuakes() {
+  async function loadQuakes(prev) {
     try {
       const rows = JSON.parse(await getText(QUAKE_LIST))
       const best = new Map()
       for (const row of rows) {
         if (!row.eid || !row.ttl) continue
-        const prev = best.get(row.eid)
-        if (!prev || quakeScore(row) > quakeScore(prev)) best.set(row.eid, row)
+        const current = best.get(row.eid)
+        if (!current || quakeScore(row) > quakeScore(current)) best.set(row.eid, row)
       }
       const quakes = [...best.values()]
         .map(toQuake)
         .filter(Boolean)
         .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
-        .slice(0, 40)
+        .slice(0, 60)
       const latest = quakes[0]
       return {
         quakes,
@@ -498,45 +850,46 @@
           id: "quake",
           label: "地震",
           ok: true,
-          detail: latest
-            ? `最新 ${latest.name}${latest.mag != null ? ` M${latest.mag.toFixed(1)}` : ""}`
-            : "目前沒有可定位的地震",
+          detail: latest ? `最新：${latest.name}${latest.mag != null ? ` M${latest.mag.toFixed(1)}` : ""}，${mdhm(latest.time)}` : "目前沒有可定位的地震",
         },
       }
     } catch (error) {
+      if (prev?.quakes.length) return { ...prev, source: { ...prev.source, ok: false, detail: `更新失敗（${errorMessage(error)}），顯示上一筆` } }
       return { quakes: [], source: { id: "quake", label: "地震", ok: false, detail: errorMessage(error) } }
     }
   }
 
-  async function loadTsunami() {
+  async function loadTsunami(prev) {
     try {
       const rows = JSON.parse(await getText(TSUNAMI_LIST, 8000))
-      const tsunami = rows.slice(0, 4).map((row, index) => {
-        const texts = (row.kind ?? []).map((item) => item.kind || "").filter(Boolean)
-        const unique = [...new Set(texts)]
+      const tsunami = rows.slice(0, 6).map((row, index) => {
+        const texts = [...new Set((row.kind ?? []).map((item) => item.kind || "").filter(Boolean))]
         return {
           id: row.eid || `tsunami-${index}`,
           time: row.at || row.rdt || "",
           name: row.anm || "震源不明",
           mag: row.mag || "",
-          level: classifyTsunami(unique),
-          summary: unique.slice(0, 2).join("、") || "津波資訊",
+          level: classifyTsunami(texts),
+          summary: texts.slice(0, 2).join("、") || "津波資訊",
         }
       })
       const lead = tsunami[0]
       return {
         tsunami,
-        source: {
-          id: "tsunami",
-          label: "海嘯",
-          ok: true,
-          detail: lead ? `${lead.name} · ${lead.summary}` : "目前沒有津波公報",
-        },
+        source: { id: "tsunami", label: "海嘯", ok: true, detail: lead ? `最近：${lead.name}，${lead.summary}` : "目前沒有津波公報" },
       }
     } catch (error) {
+      if (prev) return { ...prev, source: { ...prev.source, ok: false, detail: `更新失敗（${errorMessage(error)}）` } }
       return { tsunami: [], source: { id: "tsunami", label: "海嘯", ok: false, detail: errorMessage(error) } }
     }
   }
+
+  /* 警報：每個預報區只留最新一份 VPWW53。高頻饋流每 3 分鐘、長期饋流每小時合併一次，
+     已讀過的電文不重抓。這樣第一次載入就能看到各區目前的狀態，而不只是最近 10 分鐘發的。 */
+  const warnIndex = new Map()
+  const warnByOffice = new Map()
+  const warnFetched = new Set()
+  let warnLongAt = 0
 
   function localChildren(node, name) {
     if (!node) return []
@@ -556,16 +909,16 @@
         .filter(Boolean)
       for (const kind of localChildren(item, "Kind")) {
         const name = textOf(localChildren(kind, "Name")[0])
-        if (!name || name === "解除") continue
+        if (!name || name === "解除" || name.endsWith("解除")) continue
         const set = grouped.get(name) ?? new Set()
         for (const area of areas) set.add(area)
         grouped.set(name, set)
       }
     }
     return [...grouped.entries()]
-      .map(([name, areas]) => ({ name, areas: [...areas].slice(0, 8) }))
-      .sort((a, b) => kindRank(a.name) - kindRank(b.name) || a.name.localeCompare(b.name, "ja"))
-      .slice(0, 8)
+      .map(([name, areas]) => ({ name, level: kindLevel(name), areas: [...areas].slice(0, 12) }))
+      .sort((a, b) => b.level - a.level || a.name.localeCompare(b.name, "ja"))
+      .slice(0, 10)
   }
 
   function parseWarningXml(xml) {
@@ -575,57 +928,64 @@
     if (!head) return null
     const headline = localChildren(head, "Headline")[0]
     const infos = localChildren(headline, "Information")
-    const subareas = infos.find((info) => (info.getAttribute("type") || "").includes("一次細分区域"))
-    const prefecture = infos.find((info) => (info.getAttribute("type") || "").includes("府県予報区等"))
-    const kinds = collectKinds(subareas)
-    const resolved = kinds.length > 0 ? kinds : collectKinds(prefecture)
+    const sub = infos.find((info) => (info.getAttribute("type") || "").includes("一次細分区域"))
+    const pref = infos.find((info) => (info.getAttribute("type") || "").includes("府県予報区等"))
+    const kinds = collectKinds(sub)
+    const resolved = kinds.length > 0 ? kinds : collectKinds(pref)
+    const title = textOf(localChildren(head, "Title")[0]) || "氣象警報・注意報"
+    const level = resolved.reduce((max, kind) => Math.max(max, kind.level), 0)
     return {
-      title: textOf(localChildren(head, "Title")[0]) || "氣象警報・注意報",
+      title,
+      area: title.replace(/気象(特別警報・)?警報・注意報$/, "").trim() || title,
       time: textOf(localChildren(head, "ReportDateTime")[0]),
       headline: textOf(localChildren(headline, "Text")[0]),
-      severity: severityFromNames(resolved.map((kind) => kind.name)),
+      level,
+      active: resolved.length > 0,
       kinds: resolved,
     }
   }
 
   function extractWarningLinks(atom) {
-    const best = new Map()
-    for (const match of atom.matchAll(WARNING_LINK)) {
-      const url = match[0]
-      const stamp = match[1]
-      const code = match[2]
-      const prev = best.get(code)
-      if (!prev || stamp > prev.stamp) best.set(code, { stamp, code, url })
-    }
-    return [...best.values()].sort((a, b) => (a.stamp < b.stamp ? 1 : -1))
+    const links = []
+    for (const match of atom.matchAll(WARNING_LINK)) links.push({ url: match[0], stamp: match[1], code: match[2] })
+    return links
   }
 
-  async function loadWarnings(now) {
+  async function loadWarnings(now, long) {
     try {
-      const atom = await getText(EXTRA_FEED, 12000)
-      const links = extractWarningLinks(atom).slice(0, 28)
-      const parsed = []
+      const settled = await Promise.allSettled([getText(FEED_SHORT, 12000), long ? getText(FEED_LONG, 25000) : Promise.resolve("")])
+      const texts = settled.filter((item) => item.status === "fulfilled" && item.value).map((item) => item.value)
+      if (long && settled[1].status === "fulfilled") warnLongAt = now
+      if (texts.length === 0 && warnIndex.size === 0) throw settled[0].reason ?? new Error("警報饋流暫時取不到")
+      for (const text of texts) {
+        for (const link of extractWarningLinks(text)) {
+          const known = warnIndex.get(link.code)
+          if (!known || link.stamp > known.stamp) warnIndex.set(link.code, link)
+        }
+      }
+      const todo = [...warnIndex.values()]
+        .filter((link) => !warnFetched.has(link.url))
+        .sort((a, b) => (a.stamp < b.stamp ? 1 : -1))
       let stopped = false
-      const pool = mapPool(links, 8, async (link) => {
-        if (stopped) return null
+      const pool = mapPool(todo, 6, async (link) => {
+        if (stopped) return
         try {
-          const bulletin = parseWarningXml(await getText(link.url, 7000))
-          const item = bulletin ? { code: link.code, ...bulletin } : null
-          parsed.push(item)
-          return item
+          const bulletin = parseWarningXml(await getText(link.url, 8000))
+          warnFetched.add(link.url)
+          if (!bulletin) return
+          const known = warnByOffice.get(link.code)
+          if (!known || link.stamp >= known.stamp) warnByOffice.set(link.code, { stamp: link.stamp, bulletin: { code: link.code, url: link.url, ...bulletin } })
         } catch {
-          parsed.push(null)
-          return null
+          /* 下一輪再試 */
         }
       })
-      await Promise.race([pool, new Promise((resolve) => setTimeout(resolve, 9000))])
+      await Promise.race([pool, new Promise((resolve) => setTimeout(resolve, long ? 22000 : 9000))])
       stopped = true
-      const rank = { special: 0, warning: 1, advisory: 2, info: 3, cleared: 4 }
-      const warnings = parsed
-        .filter(Boolean)
-        .sort((a, b) => rank[a.severity] - rank[b.severity] || Date.parse(b.time) - Date.parse(a.time))
-      const active = warnings.filter((item) => item.severity !== "cleared")
-      const fresh = active.filter((item) => now - Date.parse(item.time) < 18 * 3600 * 1000)
+      const warnings = [...warnByOffice.values()]
+        .map((entry) => entry.bulletin)
+        .sort((a, b) => b.level - a.level || Date.parse(b.time) - Date.parse(a.time))
+      const active = warnings.filter((item) => item.active)
+      const pending = [...warnIndex.values()].filter((link) => !warnFetched.has(link.url)).length
       return {
         warnings,
         source: {
@@ -633,75 +993,106 @@
           label: "警報",
           ok: true,
           detail:
-            fresh.length > 0
-              ? `近 18 小時有 ${fresh.length} 則仍在生效的公報`
-              : active.length > 0
-                ? `${active.length} 則公報仍列有注意事項`
-                : "這段高頻度饋流裡沒有新的警報",
+            `${warnings.length} 個預報區有公報，其中 ${active.length} 區仍有警報或注意報` +
+            (pending > 0 ? `；另有 ${pending} 份讀取中` : "") +
+            (warnLongAt ? "" : "（長期饋流未取得，只含最近發布的）"),
         },
       }
     } catch (error) {
-      return { warnings: [], source: { id: "warning", label: "警報", ok: false, detail: errorMessage(error) } }
+      const warnings = [...warnByOffice.values()].map((entry) => entry.bulletin)
+      return { warnings, source: { id: "warning", label: "警報", ok: false, detail: errorMessage(error) } }
     }
   }
 
-  function seriesValue(block, key, now) {
-    const series = block?.timeSeries?.find((item) => item.areas?.some((area) => area[key]?.length))
-    if (!series) return { area: "", value: "" }
-    const area = series.areas?.[0]
-    const values = area?.[key] ?? []
-    if (values.length === 0) return { area: area?.area?.name ?? "", value: "" }
-    const index = Math.min(slotIndex(series.timeDefines ?? [], now), values.length - 1)
-    return { area: area?.area?.name ?? "", value: String(values[index] ?? "") }
-  }
-
-  async function loadCity(city, now) {
-    const [forecastText, overviewText] = await Promise.all([
-      getText(`${FORECAST}/${city.code}.json`, 10000),
-      getText(`${OVERVIEW}/${city.code}.json`, 10000).catch(() => ""),
-    ])
-    const blocks = JSON.parse(forecastText)
-    const block = blocks[0]
-    const weather = seriesValue(block, "weathers", now)
-    const codeSlot = seriesValue(block, "weatherCodes", now)
-    const wind = seriesValue(block, "winds", now)
-    const popSlot = seriesValue(block, "pops", now)
-    const tempSeries = block?.timeSeries?.find((item) => item.areas?.some((area) => area.temps))
-    const temps = finiteNumbers(tempSeries?.areas?.[0]?.temps)
+  function parseForecast(city, blocks, overviewText, now) {
+    const [short, week] = blocks
+    const days = new Map()
+    const day = (iso) => {
+      const key = dayKey(iso)
+      if (!days.has(key)) days.set(key, { key, code: "", text: "", wind: "", pop: null, pops: [], min: null, max: null, rel: "" })
+      return days.get(key)
+    }
+    const series = (block, field) => block?.timeSeries?.find((item) => item.areas?.[0]?.[field])
+    const tsW = series(short, "weatherCodes")
+    const tsP = series(short, "pops")
+    const tsT = series(short, "temps")
+    const areaW = tsW?.areas?.[0]
+    const weatherSlots = (tsW?.timeDefines ?? []).map((t, i) => ({
+      t,
+      code: String(areaW?.weatherCodes?.[i] ?? ""),
+      text: cleanJa(areaW?.weathers?.[i]),
+      wind: cleanJa(areaW?.winds?.[i]),
+    }))
+    for (const slot of weatherSlots) {
+      const d = day(slot.t)
+      if (!d.code) Object.assign(d, { code: slot.code, text: slot.text, wind: slot.wind })
+    }
+    const popSlots = (tsP?.timeDefines ?? []).map((t, i) => ({ t, pop: num(tsP.areas[0].pops?.[i]) }))
+    for (const slot of popSlots) {
+      if (slot.pop == null) continue
+      const d = day(slot.t)
+      d.pops.push(slot)
+      d.pop = Math.max(d.pop ?? 0, slot.pop)
+    }
+    ;(tsT?.timeDefines ?? []).forEach((t, i) => {
+      const value = num(tsT.areas[0].temps?.[i])
+      if (value == null) return
+      const d = day(t)
+      if (jst(t).h >= 9) d.max = value
+      else d.min = value
+    })
+    const today = days.get(dayKey(now))
+    if (today && today.min != null && today.min === today.max) today.min = null
+    const wW = series(week, "weatherCodes")
+    const wT = series(week, "tempsMax") ?? series(week, "tempsMin")
+    ;(wW?.timeDefines ?? []).forEach((t, i) => {
+      const area = wW.areas[0]
+      const d = day(t)
+      if (!d.code) d.code = String(area.weatherCodes?.[i] ?? "")
+      if (d.pop == null) d.pop = num(area.pops?.[i])
+      d.rel = area.reliabilities?.[i] || ""
+    })
+    ;(wT?.timeDefines ?? []).forEach((t, i) => {
+      const area = wT.areas[0]
+      const d = day(t)
+      if (d.min == null) d.min = num(area.tempsMin?.[i])
+      if (d.max == null) d.max = num(area.tempsMax?.[i])
+    })
     let overview = ""
     if (overviewText) {
       try {
-        const parsed = JSON.parse(overviewText)
-        overview = String(parsed.text ?? "").replace(/[ \t\u3000]+/g, " ").trim().slice(0, 700)
+        overview = String(JSON.parse(overviewText).text ?? "")
+          .replace(/[ \t\u3000]+/g, " ")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim()
+          .slice(0, 900)
       } catch {
         overview = ""
       }
     }
-    const pop = popSlot.value.trim() === "" ? Number.NaN : Number(popSlot.value)
     return {
-      code: city.code,
-      zh: city.zh,
-      lat: city.lat,
-      lon: city.lon,
-      area: weather.area || city.zh,
-      time: block?.reportDatetime || "",
-      weather: weather.value,
-      weatherCode: codeSlot.value,
-      wind: wind.value,
-      pop: Number.isFinite(pop) ? pop : null,
-      tempMin: temps.length ? Math.min(...temps) : null,
-      tempMax: temps.length ? Math.max(...temps) : null,
+      ...city,
+      area: areaW?.area?.name || city.zh,
+      time: short?.reportDatetime || "",
+      weatherSlots,
+      popSlots,
+      days: [...days.values()].filter((d) => d.key).sort((a, b) => (a.key < b.key ? -1 : 1)),
       overview,
     }
   }
 
-  async function loadForecasts(now) {
+  async function loadForecasts(now, prev) {
+    const previous = new Map((prev?.forecasts ?? []).map((item) => [item.code, item]))
     const results = await Promise.all(
       CITIES.map(async (city) => {
         try {
-          return await loadCity(city, now)
+          const [forecastText, overviewText] = await Promise.all([
+            getText(`${FORECAST}/${city.code}.json`, 10000),
+            getText(`${OVERVIEW}/${city.code}.json`, 10000).catch(() => ""),
+          ])
+          return parseForecast(city, JSON.parse(forecastText), overviewText, now)
         } catch {
-          return null
+          return previous.get(city.code) ?? null
         }
       }),
     )
@@ -712,10 +1103,103 @@
         id: "forecast",
         label: "預報",
         ok: forecasts.length > 0,
-        detail: forecasts.length > 0 ? `${forecasts.length} / ${CITIES.length} 個代表城市` : "府県預報暫時取不到",
+        detail: forecasts.length > 0 ? `${forecasts.length} / ${CITIES.length} 個代表城市的府縣預報` : "府縣預報暫時取不到",
       },
     }
   }
+
+  /* 單站 24 小時：point/{站號}/{yyyymmdd_hh}.json，每檔 3 小時、10 分鐘一筆。過去的檔案不會變，快取即可。 */
+  const pointCache = new Map()
+
+  function blockName(ms) {
+    const p = jst(ms)
+    return `${p.y}${pad(p.mo)}${pad(p.d)}_${pad(p.h)}`
+  }
+
+  function utcClock(time) {
+    if (!time || !Number.isFinite(time.hour)) return ""
+    return `${pad((time.hour + 9) % 24)}:${pad(time.minute ?? 0)}`
+  }
+
+  async function loadTrend(sid, latestIso) {
+    const latest = toMs(latestIso)
+    const p = jst(latest)
+    const blockStart = latest - ((p.h % 3) * HOUR + p.mi * 60000 + p.s * 1000)
+    const from = latest - 24 * HOUR
+    const blocks = []
+    for (let start = blockStart; start + 3 * HOUR > from; start -= 3 * HOUR) blocks.push(start)
+    const results = await mapPool(blocks, 4, async (start, i) => {
+      const name = blockName(start)
+      const key = `${sid}/${name}`
+      const cached = pointCache.get(key)
+      if (cached && (i > 0 || cached.for === latestIso)) return cached.rows
+      try {
+        const json = JSON.parse(await getText(`${AMEDAS_POINT}/${sid}/${name}.json`, 10000))
+        const rows = Object.entries(json).map(([stamp, row]) => ({
+          t: stampToMs(stamp),
+          temp: obs(row.temp),
+          rain: obs(row.precipitation10m),
+          wind: obs(row.wind),
+          dir: obs(row.windDirection),
+          hum: obs(row.humidity),
+          snow: obs(row.snow),
+          maxTemp: obs(row.maxTemp),
+          maxTempTime: row.maxTempTime,
+          minTemp: obs(row.minTemp),
+          minTempTime: row.minTempTime,
+          gust: obs(row.gust),
+          gustTime: row.gustTime,
+          gustDir: obs(row.gustDirection),
+        }))
+        pointCache.set(key, { for: latestIso, rows })
+        return rows
+      } catch {
+        return null
+      }
+    })
+    const rows = results
+      .filter(Boolean)
+      .flat()
+      .filter((row) => Number.isFinite(row.t) && row.t > from && row.t <= latest)
+      .sort((a, b) => a.t - b.t)
+    const lastDaily = [...rows].reverse().find((row) => row.maxTemp != null || row.minTemp != null || row.gust != null)
+    return {
+      sid,
+      latest: latestIso,
+      from,
+      to: latest,
+      rows,
+      daily: lastDaily
+        ? {
+            max: lastDaily.maxTemp,
+            maxAt: utcClock(lastDaily.maxTempTime),
+            min: lastDaily.minTemp,
+            minAt: utcClock(lastDaily.minTempTime),
+            gust: lastDaily.gust,
+            gustAt: utcClock(lastDaily.gustTime),
+            gustDir: lastDaily.gustDir,
+          }
+        : null,
+      failed: results.every((item) => item == null),
+    }
+  }
+
+  function ensureTrend() {
+    const station = selectedStation()
+    const latestIso = state.report?.amedasAt
+    if (!station || !latestIso) return
+    const current = state.trend
+    if (current && current.sid === station.id && current.latest === latestIso && current.status !== "error") return
+    const keep = current?.sid === station.id ? current.data : null
+    state.trend = { sid: station.id, latest: latestIso, status: "loading", data: keep }
+    loadTrend(station.id, latestIso).then((data) => {
+      if (state.trend?.sid !== station.id || state.trend.latest !== latestIso) return
+      state.trend = { sid: station.id, latest: latestIso, status: data.failed ? "error" : "ok", data }
+      if (state.tab === "station") paintDesk()
+    })
+  }
+
+  /* ═══ Report assembly ════════════════════════════════════════ */
 
   function pickExtreme(stations, read, direction, ignoreZero = false) {
     let best = null
@@ -735,17 +1219,13 @@
   function assemble(parts, now) {
     const stations = parts.amedas.stations
     const warnings = parts.warnings.warnings
+    const active = warnings.filter((item) => item.active)
     return {
       fetchedAt: new Date(now).toISOString(),
       amedasAt: parts.amedas.at,
-      sources: [
-        parts.amedas.source,
-        parts.quakes.source,
-        parts.tsunami.source,
-        parts.warnings.source,
-        parts.forecasts.source,
-      ],
+      sources: [parts.amedas.source, parts.quakes.source, parts.tsunami.source, parts.warnings.source, parts.forecasts.source],
       stations,
+      byId: new Map(stations.map((station) => [station.id, station])),
       quakes: parts.quakes.quakes,
       tsunami: parts.tsunami.tsunami,
       warnings,
@@ -759,74 +1239,127 @@
       counts: {
         stations: stations.length,
         raining: stations.filter((station) => (station.rain1h ?? 0) > 0).length,
-        specials: warnings.filter((item) => item.severity === "special").length,
-        warnings: warnings.filter((item) => item.severity === "warning").length,
-        advisories: warnings.filter((item) => item.severity === "advisory").length,
+        freezing: stations.filter((station) => station.temp != null && station.temp <= 0).length,
+        windy: stations.filter((station) => (station.wind ?? 0) >= 10).length,
+        levels: [5, 4, 3, 2].map((level) => active.filter((item) => item.level === level).length),
       },
     }
   }
 
-  const emptyExtra = {
-    warnings: { warnings: [], source: { id: "warning", label: "警報", ok: true, detail: "警報公報讀取中" } },
-    forecasts: { forecasts: [], source: { id: "forecast", label: "預報", ok: true, detail: "城市預報讀取中" } },
-  }
+  const EMPTY_WARNINGS = { warnings: [], source: { id: "warning", label: "警報", ok: true, detail: "警報公報讀取中" } }
+  const EMPTY_FORECASTS = { forecasts: [], source: { id: "forecast", label: "預報", ok: true, detail: "城市預報讀取中" } }
 
-  async function refresh() {
+  /* ═══ Refresh cycle ══════════════════════════════════════════ */
+
+  async function refresh({ force = false } = {}) {
     if (!state.catalog) return
     const token = ++generation
+    clearTimeout(refreshTimer)
     state.refreshing = true
     state.refreshError = null
-    paintChrome()
+    paintSync()
     const now = Date.now()
+    const prev = state.parts
     try {
-      const [amedas, quakes, tsunami] = await Promise.all([loadAmedas(), loadQuakes(), loadTsunami()])
+      const [amedas, quakes, tsunami] = await Promise.all([
+        loadAmedas(force ? null : prev?.amedas),
+        loadQuakes(prev?.quakes),
+        loadTsunami(prev?.tsunami),
+      ])
       if (token !== generation) return
-      const previous = state.report
-      state.pendingExtra = true
-      state.report = assemble(
-        {
-          amedas,
-          quakes,
-          tsunami,
-          warnings: previous
-            ? { warnings: previous.warnings, source: previous.sources.find((item) => item.id === "warning") }
-            : emptyExtra.warnings,
-          forecasts: previous
-            ? { forecasts: previous.forecasts, source: previous.sources.find((item) => item.id === "forecast") }
-            : emptyExtra.forecasts,
-        },
-        now,
-      )
+      const needWarn = force || !prev?.warnings || now - state.loaded.warning >= WARNING_EVERY - 5000
+      const needCast = force || !prev?.forecasts?.forecasts.length || now - state.loaded.forecast >= FORECAST_EVERY - 5000
+      state.parts = {
+        amedas,
+        quakes,
+        tsunami,
+        warnings: prev?.warnings ?? EMPTY_WARNINGS,
+        forecasts: prev?.forecasts ?? EMPTY_FORECASTS,
+      }
+      state.pendingExtra = needWarn || needCast
+      state.report = assemble(state.parts, now)
       state.refreshing = false
+      state.lastRefresh = now
+      schedule()
       paint()
-      const [warnings, forecasts] = await Promise.all([loadWarnings(now), loadForecasts(now)])
+      afterReport()
+      if (!needWarn && !needCast) return
+      const long = !warnLongAt || now - warnLongAt >= (force ? 10 * 60_000 : WARNING_LONG_EVERY)
+      const [warnings, forecasts] = await Promise.all([
+        needWarn ? loadWarnings(now, long) : state.parts.warnings,
+        needCast ? loadForecasts(now, state.parts.forecasts) : state.parts.forecasts,
+      ])
       if (token !== generation) return
+      if (needWarn) state.loaded.warning = now
+      if (needCast && forecasts.source.ok) state.loaded.forecast = now
+      state.parts = { ...state.parts, warnings, forecasts }
       state.pendingExtra = false
-      state.report = assemble({ amedas, quakes, tsunami, warnings, forecasts }, now)
+      state.report = assemble(state.parts, now)
       paint()
     } catch (error) {
       if (token !== generation) return
       state.refreshing = false
       state.pendingExtra = false
       state.refreshError = state.report ? "這次更新沒有成功，畫面仍是上一筆。" : errorMessage(error)
-      paintChrome()
+      schedule()
+      paint()
     }
   }
 
-  function tickClock() {
-    const now = new Date()
-    state.now = now.getTime()
-    $("clock-date").textContent = formatDate(now, "Asia/Tokyo")
-    $("clock-time").textContent = formatClock(now, "Asia/Tokyo")
-    $("clock-sub").textContent = `東京時間 · 香港 ${formatClock(now, "Asia/Hong_Kong")}`
-    for (const node of document.querySelectorAll("[data-ago]")) {
-      node.textContent = formatAgo(node.getAttribute("data-ago"))
+  function schedule() {
+    clearTimeout(refreshTimer)
+    if (document.hidden) {
+      state.paused = true
+      paintSync()
+      return
     }
+    state.paused = false
+    state.nextRefresh = Date.now() + CYCLE_MS
+    refreshTimer = window.setTimeout(() => {
+      if (document.hidden) {
+        state.paused = true
+        paintSync()
+        return
+      }
+      void refresh()
+    }, CYCLE_MS)
+    restartRing()
   }
+
+  function restartRing() {
+    const ring = $("ring-left")
+    ring.classList.remove("run")
+    void ring.getBoundingClientRect()
+    if (!state.paused && !state.refreshing) ring.classList.add("run")
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !state.catalog) return
+    if (state.paused || Date.now() - state.lastRefresh >= CYCLE_MS) void refresh()
+  })
+
+  function afterReport() {
+    const pending = state.pendingSelect
+    if (pending && state.report) {
+      state.pendingSelect = null
+      if (pending.kind === "station") {
+        const station = state.report.byId.get(pending.id)
+        if (station) focusStation(station, { fly: true })
+      } else if (pending.kind === "quake") {
+        const quake = state.report.quakes.find((item) => item.id === pending.id)
+        if (quake) focusQuake(quake)
+      }
+    }
+    if (state.selected?.kind === "station" && !state.report.byId.has(state.selected.id)) state.selected = null
+    ensureTrend()
+    if (state.layer === "snow" || (state.tab === "station" && state.rank === "snow")) ensureSnow()
+  }
+
+  /* ═══ Selection & navigation ═════════════════════════════════ */
 
   function selectedStation() {
     if (state.selected?.kind !== "station" || !state.report) return null
-    return state.report.stations.find((station) => station.id === state.selected.id) ?? null
+    return state.report.byId.get(state.selected.id) ?? null
   }
 
   function selectedQuake() {
@@ -834,306 +1367,645 @@
     return state.report.quakes.find((quake) => quake.id === state.selected.id) ?? null
   }
 
-  function focusStation(station, fly) {
+  function focusStation(station, { fly = true, tab = true } = {}) {
     state.selected = { kind: "station", id: station.id }
+    if (tab) setTab("station", { silent: true })
     state.mapQuery = ""
     $("map-query").value = ""
+    closeFinder()
     paint()
-    if (fly) flyTo(station.lon, station.lat, 7.1)
-    else syncSelection()
+    if (fly) flyTo(station.lon, station.lat, 7.4)
+    ensureTrend()
+    writeHash()
   }
 
-  function focusQuake(quake) {
+  function focusQuake(quake, { fly = true } = {}) {
     state.selected = { kind: "quake", id: quake.id }
-    state.tab = "quake"
+    state.openQuake = quake.id
+    setTab("quake", { silent: true })
+    if (state.layer !== "quake") state.layer = "quake"
     paint()
-    flyTo(quake.lon, quake.lat, 6.2)
+    if (fly) flyTo(quake.lon, quake.lat, 6.2)
+    writeHash()
   }
 
-function flyTo(lon, lat, zoom, exact = false) {
-  if (!map || !mapReady) return
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  map.flyTo({
-    center: [lon, lat],
-    zoom: exact ? zoom : Math.max(map.getZoom(), zoom),
-    duration: reduce ? 0 : 900,
-    essential: true,
+  function clearSelection() {
+    if (!state.selected) return
+    state.selected = null
+    paint()
+    writeHash()
+  }
+
+  function setTab(id, { silent = false } = {}) {
+    if (!validTab(id)) return
+    state.tab = id
+    savePrefs()
+    if (id === "station" && state.rank === "snow") ensureSnow()
+    if (!silent) {
+      paintTabs()
+      paintDesk()
+      writeHash()
+      const pane = $("pane")
+      pane.scrollTop = 0
+      if (narrowQuery.matches) {
+        // 手機上整頁捲動：若內容已捲到黏住的分頁列下面，切換後回到新內容開頭
+        const gap = pane.getBoundingClientRect().top - $("tabs").getBoundingClientRect().bottom
+        if (gap < 0) window.scrollBy(0, gap)
+      }
+    }
+  }
+
+  function setLayer(id) {
+    if (!validLayer(id)) return
+    state.layer = id
+    savePrefs()
+    if (id === "snow") ensureSnow()
+    paintLayers()
+    paintLegend()
+    applyLayer()
+    writeHash()
+  }
+
+  function togglePin(id) {
+    const index = state.pins.indexOf(id)
+    if (index >= 0) state.pins.splice(index, 1)
+    else state.pins.push(id)
+    savePrefs()
+    const station = state.report?.byId.get(id)
+    toast(index >= 0 ? `已取消關注 ${station?.name ?? ""}` : `已關注 ${station?.name ?? ""}，在「關注」分頁可快速查看`)
+    paint()
+  }
+
+  function flyTo(lon, lat, zoom, exact = false) {
+    if (!map || !mapReady) return
+    const bottom = narrowQuery.matches ? 140 : 160
+    map.flyTo({
+      center: [lon, lat],
+      zoom: exact ? zoom : Math.max(map.getZoom(), zoom),
+      duration: reduceMotion.matches ? 0 : 900,
+      essential: true,
+      padding: { top: 60, bottom, left: 20, right: 20 },
+    })
+  }
+
+  function fitJapan() {
+    if (!map || !mapReady) return
+    map.fitBounds(JAPAN, { padding: mapPadding(), duration: reduceMotion.matches ? 0 : 800 })
+  }
+
+  function mapPadding() {
+    return narrowQuery.matches ? { top: 56, bottom: 64, left: 12, right: 12 } : { top: 64, bottom: 72, left: 40, right: 40 }
+  }
+
+  function toast(message, ms = 3600) {
+    const node = $("toast")
+    node.textContent = message
+    node.hidden = false
+    clearTimeout(toastTimer)
+    toastTimer = window.setTimeout(() => {
+      node.hidden = true
+    }, ms)
+  }
+
+  /* ═══ Deep links ═════════════════════════════════════════════ */
+
+  function writeHash() {
+    const params = new URLSearchParams()
+    if (state.selected?.kind === "station") params.set("s", state.selected.id)
+    else if (state.selected?.kind === "quake") params.set("q", state.selected.id)
+    const impliedTab = state.selected?.kind === "station" ? "station" : state.selected?.kind === "quake" ? "quake" : null
+    if (state.tab !== impliedTab) params.set("t", state.tab)
+    if (state.layer !== "temp") params.set("l", state.layer)
+    if (state.tab === "weather") params.set("c", state.cityCode)
+    const next = params.toString()
+    if (next !== location.hash.slice(1)) history.replaceState(null, "", next ? `#${next}` : location.pathname + location.search)
+  }
+
+  function readHash() {
+    const params = new URLSearchParams(location.hash.slice(1))
+    const tab = params.get("t")
+    const layer = params.get("l")
+    const city = params.get("c")
+    if (validLayer(layer)) state.layer = layer
+    if (validTab(tab)) state.tab = tab
+    if (city && CITIES.some((item) => item.code === city)) state.cityCode = city
+    const sid = params.get("s")
+    const qid = params.get("q")
+    if (sid) {
+      state.tab = validTab(tab) ? tab : "station"
+      state.pendingSelect = { kind: "station", id: sid }
+    } else if (qid) {
+      state.tab = validTab(tab) ? tab : "quake"
+      state.pendingSelect = { kind: "quake", id: qid }
+    }
+  }
+
+  window.addEventListener("hashchange", () => {
+    readHash()
+    if (state.report) afterReport()
+    paint()
   })
-}
 
-function restartBar() {
-  const bar = $("bar")
-  const next = bar.cloneNode(false)
-  bar.replaceWith(next)
-  next.id = "bar"
-}
+  /* ═══ Header ═════════════════════════════════════════════════ */
 
-  function paintChrome() {
+  function tickClock() {
+    const now = new Date()
+    state.now = now.getTime()
+    const p = jst(now)
+    const time = $("clock-time")
+    time.textContent = `${pad(p.h)}:${pad(p.mi)}:${pad(p.s)}`
+    time.append(h("small", { text: "JST" }))
+    const sub = $("clock-sub")
+    const localDiffers = -now.getTimezoneOffset() !== 540
+    const local = localDiffers
+      ? new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now)
+      : ""
+    sub.textContent = `${p.mo}月${p.d}日 週${WEEK[p.wd]}${local ? `　本地 ${local}` : ""}`
+  }
+
+  function refreshAgo() {
+    for (const node of document.querySelectorAll("[data-ago]")) node.textContent = formatAgo(node.getAttribute("data-ago"))
+  }
+
+  function latestFeltQuake(withinMs = 24 * HOUR) {
+    return (state.report?.quakes ?? []).find(
+      (quake) => intensityRank(quake.maxi) >= intensityRank("1") && state.now - Date.parse(quake.time) < withinMs,
+    )
+  }
+
+  function activeTsunami() {
+    return (state.report?.tsunami ?? []).find(
+      (item) => (item.level === "major" || item.level === "warning" || item.level === "advisory") && state.now - Date.parse(item.time) < 24 * HOUR,
+    )
+  }
+
+  function paintHeader() {
     const report = state.report
-    const sources = $("sources")
-    clear(sources)
-    const list = report?.sources ?? [
-      { id: "amedas", label: "測站", ok: false, detail: "讀取中" },
-      { id: "quake", label: "地震", ok: false, detail: "讀取中" },
-      { id: "tsunami", label: "海嘯", ok: false, detail: "讀取中" },
-      { id: "warning", label: "警報", ok: false, detail: "讀取中" },
-      { id: "forecast", label: "預報", ok: false, detail: "讀取中" },
-    ]
-    for (const source of list) {
-      sources.append(
+    const box = $("situation")
+    clear(box)
+    if (!report) {
+      box.append(h("span", { class: "sit plain" }, "正在讀取氣象廳公開資料…"))
+    } else {
+      const tsunami = activeTsunami()
+      if (tsunami) {
+        const meta = TSUNAMI[tsunami.level]
+        box.append(
+          h(
+            "button",
+            { type: "button", class: "sit hot", onclick: () => setTab("quake") },
+            h("span", { class: "sit-dot", style: `background:${meta.tone};margin-left:7px` }),
+            `${meta.label}　${tsunami.name}`,
+            h("span", { class: "when" }, ago(tsunami.time)),
+          ),
+        )
+      } else {
+        const ok = report.sources.find((item) => item.id === "tsunami")?.ok
+        box.append(h("button", { type: "button", class: "sit plain", onclick: () => setTab("quake") }, ok ? "海嘯：無警報" : "海嘯資訊暫時取不到"))
+      }
+      const felt = latestFeltQuake()
+      if (felt) {
+        const hot = intensityRank(felt.maxi) >= intensityRank("4") && state.now - Date.parse(felt.time) < 6 * HOUR
+        box.append(
+          h(
+            "button",
+            { type: "button", class: `sit${hot ? " hot" : ""}`, onclick: () => focusQuake(felt) },
+            qBadge(felt.maxi, true),
+            felt.name,
+            felt.mag != null ? h("span", { class: "mag", text: `M${felt.mag.toFixed(1)}` }) : null,
+            h("span", { class: "when" }, ago(felt.time)),
+          ),
+        )
+      } else {
+        const ok = report.sources.find((item) => item.id === "quake")?.ok
+        box.append(h("button", { type: "button", class: "sit plain", onclick: () => setTab("quake") }, ok ? "24 小時內無有感地震" : "地震情報暫時取不到"))
+      }
+      const levels = report.counts.levels
+      const parts = [5, 4, 3, 2]
+        .map((level, i) => [level, levels[i]])
+        .filter(([, count]) => count > 0)
+        .map(([level, count]) =>
+          h(
+            "span",
+            { class: "sit-count" },
+            h("span", { class: "sit-dot", style: `background:${LEVELS[level].tone}` }),
+            LEVELS[level].label,
+            h("b", { text: count }),
+          ),
+        )
+      const warnSource = report.sources.find((item) => item.id === "warning")
+      box.append(
         h(
           "button",
-          {
-            type: "button",
-            class: `chip${source.ok ? "" : " bad"}${state.sourceFocus === source.id ? " on" : ""}`,
-            title: source.detail,
-            onclick: () => {
-              state.sourceFocus = source.id
-              paintChrome()
-            },
-          },
-          h("span", { class: "dot" }),
-          source.label,
+          { type: "button", class: `sit plain${levels[0] + levels[1] + levels[2] > 0 ? " hot" : ""}`, onclick: () => setTab("warning") },
+          parts.length ? parts : state.pendingExtra && !report.warnings.length ? "警報讀取中" : warnSource?.ok === false ? "警報暫時取不到" : "沒有生效中的警報",
         ),
       )
+      for (const id of state.pins.slice(0, 3)) {
+        const station = report.byId.get(id)
+        if (!station) continue
+        box.append(
+          h(
+            "button",
+            { type: "button", class: "sit plain", onclick: () => focusStation(station) },
+            station.name,
+            h("span", { class: "mag", text: station.temp == null ? "—" : `${fmt(station.temp)}°` }),
+          ),
+        )
+      }
     }
-    const focused = list.find((source) => source.id === state.sourceFocus) ?? list[0]
-    $("source-line").textContent = focused?.detail || "正在讀取氣象廳公開資料…"
-    $("fetched").textContent = report ? formatAgo(report.fetchedAt) : "尚未更新"
-    $("fetched").setAttribute("data-ago", report?.fetchedAt || "")
-    const button = $("refresh")
-    button.disabled = state.refreshing
-    button.textContent = state.refreshing ? "更新中" : "更新"
+    paintAlert()
+    paintHealth()
     const error = $("error")
     error.hidden = !state.refreshError
     error.textContent = state.refreshError || ""
-    const banner = $("tsunami")
-    const fetchedMs = report ? Date.parse(report.fetchedAt) : 0
-    const alert = report?.tsunami.find((item) => {
-      if (item.level !== "major" && item.level !== "warning") return false
-      return fetchedMs - Date.parse(item.time) < 24 * 3600 * 1000
-    })
-    banner.hidden = !alert
-    banner.textContent = alert
-      ? `${alert.level === "major" ? "大津波警報" : "津波警報"} · ${alert.name} · ${alert.summary}`
-      : ""
   }
 
-  function extreme(label, value, unit, place, station) {
+  function paintAlert() {
+    const box = $("alert")
+    clear(box)
+    const tsunami = activeTsunami()
+    const big = (state.report?.quakes ?? []).find(
+      (quake) => intensityRank(quake.maxi) >= intensityRank("5-") && state.now - Date.parse(quake.time) < 3 * HOUR,
+    )
+    if (tsunami) {
+      const meta = TSUNAMI[tsunami.level]
+      box.className = `alert ${meta.alert}`
+      box.append(
+        h("b", { text: meta.label }),
+        h("span", { text: `${tsunami.name}${tsunami.mag ? ` M${tsunami.mag}` : ""}：${tsunami.summary}` }),
+        h("span", { class: "when" }, ago(tsunami.time)),
+        h("button", { type: "button", onclick: () => setTab("quake") }, "查看"),
+      )
+      box.hidden = false
+    } else if (big) {
+      box.className = "alert quake"
+      box.append(
+        qBadge(big.maxi, true),
+        h("b", { text: `最大震度 ${intensityLabel(big.maxi)}` }),
+        h("span", { text: `${big.name}${big.mag != null ? ` M${big.mag.toFixed(1)}` : ""}` }),
+        h("span", { class: "when" }, ago(big.time)),
+        h("button", { type: "button", onclick: () => focusQuake(big) }, "查看"),
+      )
+      box.hidden = false
+    } else {
+      box.hidden = true
+    }
+  }
+
+  function paintHealth() {
+    const report = state.report
+    const sources = report?.sources ?? []
+    const good = sources.filter((item) => item.ok).length
+    const button = $("health")
+    button.classList.toggle("bad", sources.length > 0 && good < sources.length)
+    $("health-label").textContent = sources.length ? `資料 ${good}/${sources.length}` : "資料"
+    button.setAttribute("aria-expanded", state.healthOpen ? "true" : "false")
+    const panel = $("health-panel")
+    panel.hidden = !state.healthOpen
+    if (!state.healthOpen) return
+    clear(panel)
+    panel.append(
+      h("h2", { text: "資料來源" }),
+      h(
+        "ul",
+        { class: "src-list" },
+        (sources.length ? sources : [{ label: "全部", ok: true, detail: "讀取中" }]).map((item) =>
+          h(
+            "li",
+            { class: item.ok ? "" : "bad" },
+            h("span", { class: "health-dot" }),
+            h("span", { text: item.label }),
+            h("span", { text: item.detail }),
+          ),
+        ),
+      ),
+      h(
+        "p",
+        { class: "legend-note" },
+        report ? ["畫面在 ", ago(report.fetchedAt), " 更新；", state.paused ? "分頁在背景時暫停自動更新。" : "每分鐘自動更新，預報每 20 分鐘、警報每 3 分鐘重抓。"] : "尚未更新",
+      ),
+      h(
+        "dl",
+        { class: "keys" },
+        [
+          ["/", "搜尋測站"],
+          ["1–5", "切換地圖圖層"],
+          ["R", "立即更新"],
+          ["Esc", "取消選取"],
+        ].map(([key, text]) => [h("dt", {}, h("kbd", { text: key })), h("dd", { text })]),
+      ),
+    )
+  }
+
+  function paintSync() {
+    const button = $("refresh")
+    button.setAttribute("aria-busy", state.refreshing ? "true" : "false")
+    button.disabled = state.refreshing
+    button.title = state.paused ? "分頁在背景時暫停自動更新" : "每分鐘自動更新；按這裡立即更新"
+    $("refresh-label").textContent = state.refreshing ? "更新中" : state.paused ? "已暫停" : "更新"
+    document.querySelector(".sync").classList.toggle("paused", state.paused)
+  }
+
+  /* ═══ Desk: extremes & tabs ══════════════════════════════════ */
+
+  function extreme(label, value, unit, station, color) {
     return h(
       "button",
       {
         type: "button",
         class: "extreme",
         disabled: station ? null : true,
-        onclick: station ? () => focusStation(station, true) : null,
+        title: station ? `${station.name}（${station.region}）` : null,
+        onclick: station ? () => focusStation(station) : null,
       },
-      h("span", { class: "k", text: label }),
-      h("span", { class: "v" }, value, h("span", { class: "u", text: unit })),
-      h("span", { class: "p", text: place }),
+      h("span", { class: "k" }, h("i", { style: color ? `background:${color}` : null }), label),
+      h("span", { class: "v" }, value, unit ? h("small", { text: unit }) : null),
+      h("span", { class: "p", text: station ? station.name : "—" }),
     )
   }
 
   function paintExtremes() {
     const box = $("extremes")
+    const head = $("ext-head")
     clear(box)
+    clear(head)
     const report = state.report
-    if (!report) {
-      for (const label of ["最低氣溫", "最高氣溫", "最大風速", "一小時雨量"]) {
-        box.append(extreme(label, "—", "", "讀取中"))
-      }
+    head.append(h("h2", { text: "全國極值" }))
+    if (!report?.amedasAt) {
+      const failed = state.refreshError || (report && sourceOf("amedas")?.ok === false)
+      head.append(h("span", { class: failed ? "stale" : null, text: failed ? "測站資料暫時取不到" : "讀取中" }))
+      for (const label of ["最低氣溫", "最高氣溫", "最大風速", "1 小時雨量"]) box.append(extreme(label, "—", "", null))
       return
     }
+    const lag = Math.round((state.now - Date.parse(report.amedasAt)) / 60000)
+    head.append(
+      h("span", { class: lag > 40 ? "stale" : null, title: "アメダス觀測時刻（日本時間）" }, `${hhmm(report.amedasAt)} 觀測`, lag > 40 ? `，延遲 ${lag} 分` : ""),
+    )
     const { cold, hot, wind, rain } = report.extremes
     box.append(
-      extreme("最低氣溫", fmt(cold?.temp), "°", cold?.name ?? "尚無測站", cold),
-      extreme("最高氣溫", fmt(hot?.temp), "°", hot?.name ?? "尚無測站", hot),
-      extreme("最大風速", fmt(wind?.wind), "m/s", wind?.name ?? "尚無測站", wind),
-      extreme("一小時雨量", rain ? fmt(rain.rain1h) : "0", "mm", rain?.name ?? "這一小時沒有測到降雨", rain),
+      extreme("最低氣溫", fmt(cold?.temp), "°", cold, colorFor(SCALES.temp, cold?.temp)),
+      extreme("最高氣溫", fmt(hot?.temp), "°", hot, colorFor(SCALES.temp, hot?.temp)),
+      extreme("最大風速", fmt(wind?.wind), "m/s", wind, colorFor(SCALES.wind, wind?.wind)),
+      extreme("1 小時雨量", rain ? fmt(rain.rain1h) : "0", "mm", rain, rain ? colorFor(SCALES.rain, rain.rain1h) : null),
     )
+  }
+
+  function tabCount(id) {
+    const report = state.report
+    if (id === "pins" && state.pins.length) return h("span", { class: "n", text: state.pins.length })
+    if (id === "warning" && report) {
+      const [l5, l4, l3, l2] = report.counts.levels
+      if (l5 + l4 + l3 > 0) return h("span", { class: "n hot", text: l5 + l4 + l3 })
+      if (l2 > 0) return h("span", { class: "n lv2", text: l2 })
+    }
+    return null
   }
 
   function paintTabs() {
     const tabs = $("tabs")
     clear(tabs)
     for (const [id, label] of TABS) {
+      const on = state.tab === id
       tabs.append(
-        h("button", {
-          type: "button",
-          class: `tab${state.tab === id ? " on" : ""}`,
-          role: "tab",
-          "aria-selected": state.tab === id ? "true" : "false",
-          text: label,
-          onclick: () => {
-            state.tab = id
-            paintDesk()
-            paintTabs()
+        h(
+          "button",
+          {
+            type: "button",
+            class: "tab",
+            role: "tab",
+            id: `tab-${id}`,
+            "aria-selected": on ? "true" : "false",
+            "aria-controls": "pane",
+            tabindex: on ? "0" : "-1",
+            onclick: () => setTab(id),
           },
-        }),
-      )
-    }
-  }
-
-  function paintLayers() {
-    const layers = $("layers")
-    clear(layers)
-    for (const [id, label] of LAYERS) {
-      layers.append(
-        h("button", {
-          type: "button",
-          class: `layer${state.layer === id ? " on" : ""}`,
-          "aria-pressed": state.layer === id ? "true" : "false",
-          text: label,
-          onclick: () => {
-            state.layer = id
-            paintLayers()
-            paintLegend()
-            applyLayer()
-          },
-        }),
-      )
-    }
-    layers.append(
-      h("button", {
-        type: "button",
-        class: "layer",
-        text: "全圖",
-        onclick: () => flyTo(VIEW.lon, VIEW.lat, VIEW.zoom, true),
-      }),
-    )
-  }
-
-  function paintLegend() {
-    const legend = $("legend")
-    clear(legend)
-    if (state.layer === "wind") {
-      legend.append(h("div", { class: "legend" }, h("p", { text: "箭頭指向風吹去的方向，只畫 2 m/s 以上" })))
-      return
-    }
-    if (state.layer === "quake") {
-      legend.append(
-        h(
-          "div",
-          { class: "legend legend-marks" },
-          ["1", "3", "5-", "6-", "7"].map((maxi) => badge(maxi, true)),
-        ),
-      )
-      return
-    }
-    const rain = state.layer === "rain"
-    legend.append(
-      h(
-        "div",
-        { class: "legend" },
-        h("div", {
-          class: "scale",
-          style: rain
-            ? "background:linear-gradient(90deg,#2a3338,#3cb8c9 35%,#e7fbff)"
-            : "background:linear-gradient(90deg,#314e86,#6f93b8,#ead7b4,#e39a4a,#e15a32,#b42318)",
-        }),
-        h(
-          "div",
-          { class: "scale-labels" },
-          rain
-            ? [h("span", { text: "0 mm" }), h("span", { text: "30 mm / 1h" })]
-            : ["-12°", "5°", "20°", "28°"].map((label) => h("span", { text: label })),
-        ),
-      ),
-    )
-  }
-
-  function paintSelection() {
-    const box = $("selection")
-    clear(box)
-    const station = selectedStation()
-    const quake = selectedQuake()
-    if (station) {
-      const wind = windFromCode(station.windDir)
-      const bits = []
-      if (station.temp != null) bits.push(`${fmt(station.temp)}°`)
-      if (station.wind != null) bits.push(`${wind.label} ${fmt(station.wind)} m/s`)
-      box.append(h("p", { class: "pick plain" }, station.name, bits.length ? ` ${bits.join(" · ")}` : ""))
-    }
-    if (quake) {
-      box.append(
-        h(
-          "div",
-          { class: "pick" },
-          badge(quake.maxi, true),
-          h("p", {}, quake.name, " ", quake.mag == null ? "規模不明" : `M${quake.mag.toFixed(1)}`),
+          label,
+          tabCount(id),
         ),
       )
     }
+    $("pane").setAttribute("aria-labelledby", `tab-${state.tab}`)
   }
 
-  function paintSuggest() {
-    const list = $("suggest")
-    clear(list)
-    const query = state.mapQuery.trim()
-    if (!query || !state.report) {
-      list.hidden = true
-      return
-    }
-    list.hidden = false
-    const matches = state.report.stations.filter((station) => stationMatches(station, query)).slice(0, 6)
-    if (matches.length === 0) {
-      list.append(h("li", { class: "empty", text: "沒有這個測站" }))
-      return
-    }
-    for (const station of matches) {
-      list.append(
-        h(
-          "li",
-          {},
-          h(
-            "button",
-            { type: "button", onclick: () => focusStation(station, true) },
-            h("span", { text: station.name }),
-            h("span", { class: "num", text: station.temp == null ? "" : `${fmt(station.temp)}°` }),
-          ),
-        ),
-      )
-    }
-  }
+  $("tabs").addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return
+    const index = TABS.findIndex(([id]) => id === state.tab)
+    const next = TABS[(index + (event.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length][0]
+    setTab(next)
+    $(`tab-${next}`)?.focus()
+    event.preventDefault()
+  })
+
+  /* ═══ Desk panes ═════════════════════════════════════════════ */
 
   function sourceOf(id) {
     return state.report?.sources.find((item) => item.id === id)
   }
 
-  function emptyBox(text) {
-    return h("p", { class: "empty-box", text })
+  function empty(...lines) {
+    return h("div", { class: "empty" }, lines.map((line) => (line instanceof Node ? line : h("p", { text: line }))))
   }
 
-  function stationButton(station) {
-    const active = station.id === selectedStation()?.id
+  function sectionHead(title, aside) {
+    return h("div", { class: "section-head" }, h("h3", { text: title }), aside ? h("span", { class: "aside" }, aside) : null)
+  }
+
+  function seg(options, current, onPick, label) {
     return h(
-      "button",
-      { type: "button", class: `row${active ? " on" : ""}`, onclick: () => focusStation(station, true) },
-      h("span", { class: "name", text: station.name }),
-      h("span", { class: "num", text: station.temp == null ? "—" : `${fmt(station.temp)}°` }),
+      "div",
+      { class: "seg", role: "group", "aria-label": label },
+      options.map(([id, text]) =>
+        h("button", { type: "button", "aria-pressed": current === id ? "true" : "false", onclick: () => onPick(id), text }),
+      ),
     )
   }
 
-  function stationFacts(station) {
-    const wind = windFromCode(station.windDir)
-    const rows = [
-      ["氣溫", station.temp == null ? "—" : `${fmt(station.temp)}°C`],
-      ["濕度", station.humidity == null ? "—" : `${Math.round(station.humidity)}%`],
-      ["風", station.wind == null ? "—" : `${wind.label} ${fmt(station.wind)} m/s`],
-      ["10 分鐘雨", station.rain10m == null ? "—" : `${fmt(station.rain10m)} mm`],
-      ["1 小時雨", station.rain1h == null ? "—" : `${fmt(station.rain1h)} mm`],
-      ["氣壓", station.pressure == null ? "—" : `${fmt(station.pressure)} hPa`],
-      ["海拔", `${Math.round(station.alt)} m`],
-    ]
+  function tempChip(value) {
     return h(
-      "article",
-      { class: "facts" },
-      h("p", { class: "en", text: station.en || station.kana }),
-      h("h3", { text: station.name }),
+      "span",
+      { class: "temp-chip" },
+      h("i", { style: `background:${colorFor(SCALES.temp, value) ?? "var(--line-2)"}` }),
+      value == null ? "—" : fmt(value),
+      value == null ? null : h("small", { text: "°" }),
+    )
+  }
+
+  function windText(station) {
+    if (station.wind == null) return null
+    const label = windFromCode(station.windDir).label
+    return h("span", {}, windArrow(station.windDir), ` ${label} `, h("span", { class: "num", text: fmt(station.wind) }), " m/s")
+  }
+
+  function stationMeta(station, { full = false } = {}) {
+    const bits = []
+    const wind = windText(station)
+    if (wind) bits.push(wind)
+    if (station.rain1h != null && (full || station.rain1h > 0)) bits.push(h("span", {}, "雨 ", h("span", { class: "num", text: fmt(station.rain1h) }), " mm"))
+    if (station.humidity != null && full) bits.push(h("span", {}, "濕度 ", h("span", { class: "num", text: Math.round(station.humidity) }), "%"))
+    const snow = snowOf(station.id)
+    if (snow != null && snow > 0) bits.push(h("span", {}, "積雪 ", h("span", { class: "num", text: Math.round(snow) }), " cm"))
+    if (!bits.length) bits.push(h("span", { text: station.temp == null ? "這站只觀測雨量" : "—" }))
+    return h("span", { class: "meta" }, bits)
+  }
+
+  function stationRow(station, { rank = null, value = null, meta = null } = {}) {
+    const on = station.id === selectedStation()?.id
+    return h(
+      "button",
+      { type: "button", class: `row${on ? " on" : ""}`, onclick: () => focusStation(station) },
+      rank != null ? h("span", { class: "rank", text: rank }) : null,
       h(
-        "dl",
-        {},
-        rows.map(([label, value]) => [h("dt", { text: label }), h("dd", { text: value })]),
+        "span",
+        { class: "main" },
+        h("span", { class: "line" }, h("span", { class: "name" }, station.name, h("span", { class: "region", text: station.region }))),
+        meta ?? stationMeta(station),
+      ),
+      value ?? tempChip(station.temp),
+    )
+  }
+
+  function pinButton(id, name) {
+    const on = state.pins.includes(id)
+    return h(
+      "button",
+      {
+        type: "button",
+        class: "icon-btn",
+        "aria-pressed": on ? "true" : "false",
+        "aria-label": on ? `取消關注 ${name}` : `關注 ${name}`,
+        title: on ? "取消關注" : "關注這個測站",
+        onclick: () => togglePin(id),
+      },
+      icon("star"),
+    )
+  }
+
+  function quickChips() {
+    const report = state.report
+    const options = QUICK_PINS.filter((id) => !state.pins.includes(id) && report?.byId.has(id)).slice(0, 8)
+    if (!options.length) return null
+    return h(
+      "div",
+      { class: "chips" },
+      options.map((id) => {
+        const station = report.byId.get(id)
+        return h(
+          "button",
+          { type: "button", class: "chip", onclick: () => togglePin(id), title: `關注 ${station.name}` },
+          "＋ ",
+          station.name,
+          station.temp != null ? h("span", { class: "num", text: `${fmt(station.temp)}°` }) : null,
+        )
+      }),
+    )
+  }
+
+  function pinsPane() {
+    const report = state.report
+    if (!state.pins.length) {
+      return h(
+        "div",
+        { class: "section" },
+        h(
+          "div",
+          { class: "empty" },
+          h("p", { text: "把常看的地點加進來，打開就能一眼看到。" }),
+          h("p", { text: "點地圖上的測站或搜尋後按 ☆，或先從這些城市開始：" }),
+          quickChips(),
+        ),
+      )
+    }
+    const rows = state.pins.map((id) => {
+      const station = report.byId.get(id)
+      if (!station) {
+        const meta = state.catalog?.[id]
+        return h(
+          "li",
+          { class: "pin-row" },
+          h(
+            "div",
+            { class: "row" },
+            h("span", { class: "main" }, h("span", { class: "name" }, meta?.[0] ?? id), h("span", { class: "meta", text: "這一時刻沒有資料" })),
+          ),
+          pinButton(id, meta?.[0] ?? id),
+        )
+      }
+      return h("li", { class: "pin-row" }, stationRow(station, { meta: stationMeta(station, { full: true }) }), pinButton(id, station.name))
+    })
+    return [
+      h(
+        "div",
+        { class: "section" },
+        sectionHead("關注的測站", report.amedasAt ? `${hhmm(report.amedasAt)} 觀測` : null),
+        h("ul", { class: "rows" }, rows),
+      ),
+      h("div", { class: "section" }, sectionHead("加入其他城市"), quickChips() ?? h("p", { class: "lead", text: "常用城市都已加入。" })),
+    ]
+  }
+
+  function quakeRow(quake) {
+    const on = quake.id === selectedQuake()?.id
+    const open = state.openQuake === quake.id
+    const button = h(
+      "button",
+      {
+        type: "button",
+        class: `row${on ? " on" : ""}`,
+        "aria-expanded": open ? "true" : "false",
+        onclick: () => {
+          if (on && open) {
+            state.openQuake = null
+            paintDesk()
+          } else focusQuake(quake)
+        },
+      },
+      qBadge(quake.maxi),
+      h(
+        "span",
+        { class: "main" },
+        h(
+          "span",
+          { class: "line" },
+          h("span", { class: "name", text: quake.name }),
+          h("span", { class: "big", style: "font-size:17px", text: quake.mag == null ? "規模不明" : `M${quake.mag.toFixed(1)}` }),
+        ),
+        h(
+          "span",
+          { class: "meta" },
+          h("span", { class: "num", text: hhmm(quake.time) }),
+          ago(quake.time),
+          h("span", { text: quake.depthKm == null ? "深度不明" : quake.depthKm <= 0 ? "極淺" : `深度 ${fmt(quake.depthKm, quake.depthKm < 10 ? 1 : 0)} km` }),
+        ),
+        quake.prefs.length
+          ? h(
+              "span",
+              { class: "prefs" },
+              quake.prefs.slice(0, 4).map((pref) => h("span", {}, qBadge(pref.maxi, true), pref.name)),
+              quake.prefs.length > 4 ? h("span", { class: "muted", text: `另 ${quake.prefs.length - 4} 縣` }) : null,
+            )
+          : null,
+      ),
+    )
+    if (!open) return h("li", {}, button)
+    return h(
+      "li",
+      {},
+      button,
+      h(
+        "div",
+        { class: "quake-more" },
+        h(
+          "dl",
+          {},
+          h("dt", { text: "發生" }),
+          h("dd", { text: `${mdhm(quake.time)}（日本時間）` }),
+          h("dt", { text: "震央" }),
+          h("dd", { text: `北緯 ${quake.lat.toFixed(1)}°　東經 ${quake.lon.toFixed(1)}°` }),
+          quake.nameEn ? [h("dt", { text: "英文" }), h("dd", { text: quake.nameEn })] : null,
+          h("dt", { text: "最大震度" }),
+          h("dd", { text: intensityLabel(quake.maxi) }),
+        ),
+        quake.prefs.length > 4 ? h("div", { class: "prefs" }, quake.prefs.map((pref) => h("span", {}, qBadge(pref.maxi, true), pref.name))) : null,
       ),
     )
   }
@@ -1141,290 +2013,1003 @@ function restartBar() {
   function quakePane() {
     const report = state.report
     const source = sourceOf("quake")
-    const quakes = (report?.quakes ?? []).filter((quake) => {
-      if (state.quakeFilter === "felt") return intensityRank(quake.maxi) >= intensityRank("1")
-      if (state.quakeFilter === "m4") return (quake.mag ?? 0) >= 4
-      return true
-    })
     const filters = [
       ["all", "全部"],
       ["felt", "有感"],
+      ["i3", "震度3+"],
       ["m4", "M4+"],
     ]
-    return h(
-      "div",
-      { class: "stack" },
+    const quakes = report.quakes.filter((quake) => {
+      if (state.quakeFilter === "felt") return intensityRank(quake.maxi) >= intensityRank("1")
+      if (state.quakeFilter === "i3") return intensityRank(quake.maxi) >= intensityRank("3")
+      if (state.quakeFilter === "m4") return (quake.mag ?? 0) >= 4
+      return true
+    })
+    const day = report.quakes.filter((quake) => state.now - Date.parse(quake.time) < 24 * HOUR)
+    const felt = day.filter((quake) => intensityRank(quake.maxi) >= intensityRank("1"))
+    const strongest = felt.reduce((best, quake) => (intensityRank(quake.maxi) > intensityRank(best?.maxi) ? quake : best), null)
+    const tsunami = report.tsunami.filter((item) => state.now - Date.parse(item.time) < 7 * 24 * HOUR)
+    const groups = []
+    for (const quake of quakes) {
+      const key = dayKey(quake.time)
+      if (groups.at(-1)?.key !== key) groups.push({ key, items: [] })
+      groups.at(-1).items.push(quake)
+    }
+    return [
       h(
         "div",
-        { class: "pane-head" },
-        h("p", { class: "lead", text: source?.ok ? source.detail : "地震情報暫時中斷" }),
+        { class: "pane-bar" },
         h(
-          "div",
-          { class: "filters" },
-          filters.map(([id, label]) =>
-            h("button", {
-              type: "button",
-              class: `filter${state.quakeFilter === id ? " on" : ""}`,
-              text: label,
-              onclick: () => {
-                state.quakeFilter = id
-                paintDesk()
-              },
-            }),
-          ),
+          "p",
+          { class: "lead" },
+          source?.ok === false && !report.quakes.length
+            ? "地震情報暫時取不到"
+            : [
+                "24 小時內有感 ",
+                h("b", { text: felt.length }),
+                " 次",
+                strongest ? ["，", h("span", { class: "nowrap", text: `最大震度 ${intensityLabel(strongest.maxi)}` })] : "",
+              ],
         ),
+        seg(filters, state.quakeFilter, (id) => {
+          state.quakeFilter = id
+          paintDesk()
+        }, "篩選地震"),
       ),
-      (report?.tsunami ?? []).map((item) =>
+      tsunami.map((item) =>
         h(
           "article",
-          { class: "card", style: "border-left-color:#7eb8c9" },
-          h("p", { style: "color:#7eb8c9;letter-spacing:.14em", text: TSUNAMI_LABEL[item.level] }),
-          h("h3", { text: `${item.name}${item.mag ? ` · M${item.mag}` : ""}` }),
-          h("p", {}, item.summary, " · ", h("span", { "data-ago": item.time, text: formatAgo(item.time) })),
+          { class: "tsunami-card", style: `border-left-color:${TSUNAMI[item.level].tone}` },
+          h("span", { class: "lvl", style: `color:${TSUNAMI[item.level].tone}`, text: TSUNAMI[item.level].label }),
+          h("h3", { text: `${item.name}${item.mag ? `　M${item.mag}` : ""}` }),
+          h("p", {}, `${item.summary}　${mdhm(item.time)}　`, ago(item.time)),
         ),
       ),
       quakes.length === 0
-        ? emptyBox(source?.ok ? "這個篩選下沒有地震。" : source?.detail || "地震情報讀取中。")
-        : h(
-            "ul",
-            { class: "list" },
-            quakes.map((quake) => {
-              const active = quake.id === selectedQuake()?.id
-              return h(
-                "li",
-                {},
-                h(
-                  "button",
-                  { type: "button", class: `quake${active ? " on" : ""}`, onclick: () => focusQuake(quake) },
-                  badge(quake.maxi),
-                  h(
-                    "span",
-                    { class: "body" },
-                    h(
-                      "span",
-                      { class: "top" },
-                      h("span", { class: "name", text: quake.name }),
-                      h("span", { class: "num", text: quake.mag == null ? "規模不明" : `M${quake.mag.toFixed(1)}` }),
-                    ),
-                    h(
-                      "span",
-                      { class: "meta" },
-                      h("span", { "data-ago": quake.time, text: formatAgo(quake.time) }),
-                      ` · ${depthLabel(quake.depthKm)}`,
-                    ),
-                    quake.prefs.length
-                      ? h("span", { class: "prefs", text: quake.prefs.map((pref) => `${pref.name} ${pref.maxi}`).join(" · ") })
-                      : null,
-                  ),
-                ),
-              )
-            }),
-          ),
-    )
+        ? source?.ok === false
+          ? empty(`連線失敗（${source.detail}），下一輪更新會自動再試。`)
+          : empty("這個篩選下沒有地震。")
+        : groups.map((group) => [h("h3", { class: "day", text: dayTitle(group.key) }), h("ul", { class: "rows" }, group.items.map(quakeRow))]),
+    ]
   }
 
   function warningPane() {
     const report = state.report
     const source = sourceOf("warning")
-    return h(
-      "div",
-      { class: "stack" },
-      h("p", {
-        class: "lead",
-        text: `${source?.detail || "警報讀取中"}。只列出高頻度隨時饋流裡最新的公報，沒出現的地區代表這段時間沒有新發布。`,
-      }),
-      h("p", {
-        class: "counts",
-        text: `特別警報 ${report?.counts.specials ?? 0} · 警報 ${report?.counts.warnings ?? 0} · 注意報 ${report?.counts.advisories ?? 0}`,
-      }),
-      !report || (report.warnings.length === 0 && state.pendingExtra)
-        ? emptyBox("警報公報讀取中。")
-        : report.warnings.length === 0
-          ? emptyBox(source?.ok ? "目前沒有新的警報公報。" : source?.detail)
-          : h(
-              "ul",
-              { class: "list" },
-              report.warnings.map((warning) =>
+    const active = report.warnings.filter((item) => item.active)
+    const shown = state.warnFilter === "warn" ? active.filter((item) => item.level >= 3) : active
+    const cleared = report.warnings.length - active.length
+    const [l5, l4, l3, l2] = report.counts.levels
+    return [
+      h(
+        "div",
+        { class: "pane-bar" },
+        h("p", { class: "lead" }, report.warnings.length ? ["目前 ", h("b", { text: active.length }), " 個預報區有警報或注意報"] : source?.detail || "警報讀取中"),
+        seg(
+          [
+            ["all", "全部"],
+            ["warn", "警報以上"],
+          ],
+          state.warnFilter,
+          (id) => {
+            state.warnFilter = id
+            paintDesk()
+          },
+          "篩選警報",
+        ),
+      ),
+      active.length
+        ? h(
+            "div",
+            { class: "level-summary" },
+            [
+              [5, l5],
+              [4, l4],
+              [3, l3],
+              [2, l2],
+            ].map(([level, count]) => lvTag(count ? level : 0, `${LEVELS[level].label} ${count} 區`)),
+          )
+        : null,
+      !report.warnings.length && state.pendingExtra
+        ? empty("警報公報讀取中。第一次會整理各預報區最近一份公報，需要十幾秒。")
+        : shown.length === 0
+          ? empty(state.warnFilter === "warn" ? "目前沒有警報等級以上的預報區。" : source?.ok === false ? source.detail : "目前沒有生效中的警報或注意報。")
+          : shown.map((warning) =>
+              h(
+                "article",
+                { class: "bulletin" },
                 h(
-                  "li",
-                  {},
-                  h(
-                    "article",
-                    { class: "card", style: `border-left-color:${SEVERITY_TONE[warning.severity]}` },
-                    h(
-                      "p",
-                      { class: "pane-head" },
-                      h("span", { style: `color:${SEVERITY_TONE[warning.severity]}`, text: SEVERITY_LABEL[warning.severity] }),
-                      h("span", { "data-ago": warning.time, text: formatAgo(warning.time) }),
-                    ),
-                    h("h3", { text: warning.title }),
-                    warning.headline ? h("p", { text: warning.headline }) : null,
-                    warning.kinds.map((kind) =>
-                      h("p", { class: "kind" }, h("b", { text: kind.name }), kind.areas.length ? ` · ${kind.areas.join("、")}` : ""),
-                    ),
-                  ),
+                  "div",
+                  { class: "bulletin-head" },
+                  h("h3", {}, warning.area),
+                  h("time", { datetime: warning.time }, `${mdhm(warning.time)}　`, ago(warning.time)),
+                ),
+                warning.headline ? h("p", { class: "headline", text: warning.headline }) : null,
+                h(
+                  "ul",
+                  { class: "kinds" },
+                  warning.kinds.map((kind) => h("li", {}, kindTag(kind.name), kind.areas.length ? h("span", { class: "areas", text: kind.areas.join("、") }) : null)),
                 ),
               ),
             ),
+      h(
+        "p",
+        { class: "note" },
+        `依各預報區最近一份「気象警報・注意報」公報整理（長期饋流涵蓋最近數日）。${cleared > 0 ? `另有 ${cleared} 區最近的公報是全部解除。` : ""}2026 年 5 月起氣象廳改用警戒等級：注意報為等級 2、警報 3、危險警報 4、特別警報 5。`,
+      ),
+    ]
+  }
+
+  function cityCard(forecast) {
+    const on = forecast.code === state.cityCode
+    const slot = slotAt(forecast.weatherSlots, state.now) ?? forecast.days[0] ?? {}
+    const pop = slotAt(forecast.popSlots, state.now)?.pop
+    const today = dayKey(state.now)
+    const days = forecast.days.filter((d) => d.key >= today)
+    const head = days.find((d) => d.max != null || d.min != null)
+    return h(
+      "li",
+      {},
+      h(
+        "button",
+        {
+          type: "button",
+          class: `city${on ? " on" : ""}`,
+          "aria-pressed": on ? "true" : "false",
+          onclick: () => {
+            state.cityCode = forecast.code
+            savePrefs()
+            paintDesk()
+            writeHash()
+            flyTo(forecast.lon, forecast.lat, 6.4)
+            requestAnimationFrame(() => $("forecast")?.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "nearest" }))
+          },
+        },
+        glyph(slot.code, slot.text, true),
+        h("span", { class: "cname" }, forecast.zh, head && head.key !== today ? h("span", { class: "muted", style: "font-size:11px;font-weight:400", text: ` ${dayName(head.key)}` }) : null),
+        h(
+          "span",
+          { class: "ctemp", title: "最高／最低" },
+          h("span", { class: "hi", text: head?.max == null ? "—" : `${head.max}°` }),
+          head?.min == null ? "" : `${head.min}°`,
+        ),
+        h(
+          "span",
+          { class: "cdesc", title: pop != null ? `降水機率 ${pop}%` : null },
+          wxText(slot.code, slot.text) || "暫無預報",
+          pop != null && pop >= 10 ? h("span", { class: "pop", text: `　${pop}%` }) : null,
+        ),
+      ),
     )
   }
 
   function weatherPane() {
     const report = state.report
     const source = sourceOf("forecast")
-    const forecasts = report?.forecasts ?? []
+    const forecasts = report.forecasts
+    if (!forecasts.length) return empty(state.pendingExtra ? "城市預報讀取中。" : source?.detail || "城市預報暫時取不到。")
     const selected = forecasts.find((item) => item.code === state.cityCode) ?? forecasts[0]
-    return h(
-      "div",
-      { class: "stack" },
-      h("p", { class: "lead", text: source?.ok ? `府県預報 · ${source.detail}` : source?.detail || "城市預報讀取中。" }),
-      forecasts.length === 0
-        ? emptyBox(state.pendingExtra ? "城市預報讀取中。" : "城市預報暫時取不到。")
-        : h(
-            "ul",
-            { class: "cities" },
-            forecasts.map((forecast) => {
-              const active = forecast.code === selected?.code
-              return h(
-                "li",
-                {},
-                h(
-                  "button",
-                  {
-                    type: "button",
-                    class: `city${active ? " on" : ""}`,
-                    onclick: () => {
-                      state.cityCode = forecast.code
-                      paintDesk()
-                      flyTo(forecast.lon, forecast.lat, 6.6)
-                    },
-                  },
-                  h("span", { class: "top" }, h("span", { class: "name", text: forecast.zh }), glyph(forecast.weatherCode)),
-                  h("span", { class: "temp", text: `${fmt(forecast.tempMin, 0)}° / ${fmt(forecast.tempMax, 0)}°` }),
-                  h("span", { class: "sub", text: forecast.weather || "暫無文字預報" }),
-                  h("span", { class: "sub", text: `降水 ${forecast.pop == null ? "—" : `${forecast.pop}%`}` }),
-                ),
+    const today = dayKey(state.now)
+    const days = selected.days.filter((d) => d.key >= today).slice(0, 8)
+    const slot = slotAt(selected.weatherSlots, state.now) ?? days[0] ?? {}
+    const pops = selected.popSlots.filter((item) => Date.parse(item.t) + 6 * HOUR > state.now).slice(0, 4)
+    return [
+      h("ul", { class: "cities" }, forecasts.map(cityCard)),
+      h(
+        "article",
+        { class: "forecast", id: "forecast" },
+        h(
+          "div",
+          { class: "forecast-head" },
+          h("h3", { text: selected.zh }),
+          h("span", { text: `${selected.area}　${selected.time ? `${hhmm(selected.time)} 發表` : ""}` }),
+        ),
+        h(
+          "div",
+          { class: "today" },
+          glyph(slot.code, slot.text),
+          h("span", { class: "wx", text: wxText(slot.code, slot.text) || "—" }),
+          h("span", { class: "wx-ja", text: slot.text ? `原文：${slot.text}` : "" }),
+          slot.wind ? h("span", { class: "wind", text: `風：${slot.wind}` }) : null,
+          pops.length
+            ? h(
+                "div",
+                { class: "pops", title: "6 小時降水機率" },
+                pops.map((item) => {
+                  const p = jst(item.t)
+                  return h(
+                    "div",
+                    {},
+                    h("b", { text: item.pop == null ? "—" : `${item.pop}%` }),
+                    `${pad(p.h)}–${pad((p.h + 6) % 24)}時`,
+                    h("i", {}, h("span", { style: `width:${item.pop ?? 0}%` })),
+                  )
+                }),
               )
-            }),
+            : null,
+        ),
+        days.length
+          ? h(
+              "div",
+              { class: "week", role: "list", "aria-label": "一週預報" },
+              days.map((d) => {
+                const [y, m, dd] = d.key.split("-").map(Number)
+                const wd = new Date(Date.UTC(y, m - 1, dd)).getUTCDay()
+                return h(
+                  "div",
+                  { class: `wday${wd === 0 || wd === 6 ? " weekend" : ""}`, role: "listitem", title: wxText(d.code, d.text) },
+                  h("span", { class: "d", text: dayName(d.key) }),
+                  h("span", { class: "dt", text: `${m}/${dd}` }),
+                  glyph(d.code, d.text, true),
+                  h("span", { class: "hi", text: d.max == null ? "—" : `${d.max}°` }),
+                  h("span", { class: "lo", text: d.min == null ? "—" : `${d.min}°` }),
+                  h("span", { class: "pp", text: d.pop == null ? "—" : `${d.pop}%` }),
+                  d.rel ? h("span", { class: "rel", title: "預報信賴度（A 高、C 低）", text: d.rel }) : null,
+                )
+              }),
+            )
+          : null,
+        selected.overview
+          ? h("details", { class: "overview" }, h("summary", { text: "天氣概況（氣象廳原文）" }), h("p", { text: selected.overview }))
+          : null,
+      ),
+      h("p", { class: "note" }, `${source?.detail ?? ""}。高溫橘色、低溫藍色；降水機率為當日最高值；信賴度 A 高、C 低。`),
+    ]
+  }
+
+  function trendView(station) {
+    const trend = state.trend?.sid === station.id ? state.trend : null
+    const box = h("div", { class: "trend", id: "trend" })
+    const data = trend?.data
+    if (!data || !data.rows.length) {
+      box.append(
+        h("div", { class: "trend-head" }, h("b", { text: "過去 24 小時" })),
+        h("div", { class: "loading", text: trend?.status === "error" ? "趨勢資料暫時取不到。" : "讀取 24 小時趨勢…" }),
+      )
+      return box
+    }
+    const rows = data.rows
+    const W = 340
+    const L = 30
+    const R = 8
+    const x = (t) => L + ((t - data.from) / (data.to - data.from)) * (W - L - R)
+    const temps = rows.filter((row) => row.temp != null)
+    const readout = h("span", { class: "readout" })
+    const head = h("div", { class: "trend-head" }, h("b", { text: "過去 24 小時" }), readout)
+    box.append(head)
+
+    const ticks = []
+    const firstHour = data.from - (data.from % HOUR) + HOUR
+    for (let t = firstHour; t <= data.to; t += HOUR) {
+      const hour = jst(t).h
+      if (hour % 6 === 0) ticks.push({ t, hour, midnight: hour === 0 })
+    }
+    const cursors = []
+
+    // 氣溫＋雨量
+    const H1 = 134
+    const tempTop = 8
+    const tempH = 72
+    const rainTop = 96
+    const rainH = 22
+    const axisY = 130
+    const svg1 = s("svg", { viewBox: `0 0 ${W} ${H1}`, role: "img", "aria-label": `${station.name}過去 24 小時氣溫與雨量` })
+    let tMin = 0
+    let tMax = 1
+    if (temps.length) {
+      tMin = Math.floor(Math.min(...temps.map((row) => row.temp)) - 0.5)
+      tMax = Math.ceil(Math.max(...temps.map((row) => row.temp)) + 0.5)
+      if (tMax - tMin < 4) {
+        const mid = (tMax + tMin) / 2
+        tMin = Math.floor(mid - 2)
+        tMax = Math.ceil(mid + 2)
+      }
+    }
+    const y = (v) => tempTop + ((tMax - v) / (tMax - tMin)) * tempH
+    for (const tick of ticks) {
+      svg1.append(s("line", { class: tick.midnight ? "midnight" : "grid", x1: x(tick.t), x2: x(tick.t), y1: tempTop, y2: rainTop + rainH }))
+      const p = jst(tick.t)
+      svg1.append(s("text", { class: "axis", x: x(tick.t), y: axisY, "text-anchor": "middle", text: tick.midnight ? `${p.mo}/${p.d}` : `${tick.hour}時` }))
+    }
+    if (temps.length) {
+      const gid = `tg-${station.id}`
+      const grad = s("linearGradient", { id: gid, gradientUnits: "userSpaceOnUse", x1: 0, x2: 0, y1: y(tMax), y2: y(tMin) })
+      const scale = SCALES.temp
+      const stops = [tMax, ...scale.steps.filter((stop) => stop < tMax && stop > tMin).reverse(), tMin]
+      for (const value of stops) {
+        const offset = ((tMax - value) / (tMax - tMin)) * 100
+        grad.append(s("stop", { offset: `${offset}%`, "stop-color": colorFor(scale, value - 0.001) }))
+      }
+      svg1.append(s("defs", {}, grad))
+      for (const value of [tMax, (tMax + tMin) / 2, tMin]) {
+        svg1.append(s("line", { class: "grid", x1: L, x2: W - R, y1: y(value), y2: y(value) }))
+        svg1.append(s("text", { class: "axis", x: L - 5, y: y(value) + 3.5, "text-anchor": "end", text: `${Number.isInteger(value) ? value : value.toFixed(1)}°` }))
+      }
+      let d = ""
+      let area = ""
+      let prev = null
+      let segStart = null
+      for (const row of temps) {
+        const gap = prev && row.t - prev.t > 30 * 60000
+        if (!prev || gap) {
+          if (prev) area += `L${x(prev.t).toFixed(1)},${(tempTop + tempH).toFixed(1)}L${x(segStart.t).toFixed(1)},${(tempTop + tempH).toFixed(1)}Z`
+          d += `M${x(row.t).toFixed(1)},${y(row.temp).toFixed(1)}`
+          area += `M${x(row.t).toFixed(1)},${y(row.temp).toFixed(1)}`
+          segStart = row
+        } else {
+          d += `L${x(row.t).toFixed(1)},${y(row.temp).toFixed(1)}`
+          area += `L${x(row.t).toFixed(1)},${y(row.temp).toFixed(1)}`
+        }
+        prev = row
+      }
+      area += `L${x(prev.t).toFixed(1)},${(tempTop + tempH).toFixed(1)}L${x(segStart.t).toFixed(1)},${(tempTop + tempH).toFixed(1)}Z`
+      svg1.append(s("path", { d: area, fill: `url(#${gid})`, opacity: 0.12 }))
+      svg1.append(s("path", { d, fill: "none", stroke: `url(#${gid})`, "stroke-width": 2.2, "stroke-linejoin": "round", "stroke-linecap": "round" }))
+      const hi = temps.reduce((a, b) => (b.temp > a.temp ? b : a))
+      const lo = temps.reduce((a, b) => (b.temp < a.temp ? b : a))
+      for (const [row, color, dy] of [
+        [hi, "#ffb38a", -6],
+        [lo, "#8cc4ff", 13],
+      ]) {
+        const cx = x(row.t)
+        svg1.append(s("circle", { cx, cy: y(row.temp), r: 2.6, fill: color }))
+        svg1.append(
+          s("text", {
+            class: "axis",
+            x: Math.min(W - R - 2, Math.max(L + 2, cx)),
+            y: y(row.temp) + dy,
+            "text-anchor": cx > W - 40 ? "end" : cx < L + 30 ? "start" : "middle",
+            fill: color,
+            style: `fill:${color}`,
+            text: `${fmt(row.temp)}°`,
+          }),
+        )
+      }
+    } else {
+      svg1.append(s("text", { class: "axis", x: W / 2, y: tempTop + tempH / 2, "text-anchor": "middle", text: "這站不觀測氣溫" }))
+    }
+    const rains = rows.filter((row) => row.rain != null)
+    const rainMax = Math.max(2, ...rains.map((row) => row.rain))
+    const barW = Math.max(1, x(data.from + 10 * 60000) - x(data.from) - 0.6)
+    svg1.append(s("line", { class: "grid", x1: L, x2: W - R, y1: rainTop + rainH, y2: rainTop + rainH }))
+    svg1.append(s("text", { class: "axis", x: L - 5, y: rainTop + 8, "text-anchor": "end", text: fmt(rainMax, rainMax < 10 ? 1 : 0) }))
+    svg1.append(s("text", { class: "axis", x: L - 5, y: rainTop + rainH, "text-anchor": "end", text: "mm" }))
+    for (const row of rains) {
+      if (row.rain <= 0) continue
+      const bh = Math.max(1.5, (row.rain / rainMax) * rainH)
+      svg1.append(s("rect", { x: x(row.t) - barW, y: rainTop + rainH - bh, width: barW, height: bh, fill: colorFor(SCALES.rain, row.rain * 6) ?? "#8cc4ff", rx: 0.6 }))
+    }
+    if (!rains.some((row) => row.rain > 0)) {
+      svg1.append(s("text", { class: "axis", x: (L + W - R) / 2, y: rainTop + rainH - 6, "text-anchor": "middle", text: "這 24 小時沒有降雨" }))
+    }
+    const cursor1 = s("line", { class: "cursor", y1: tempTop, y2: rainTop + rainH, visibility: "hidden" })
+    const dot1 = s("circle", { r: 3.2, fill: "#f4efe6", visibility: "hidden" })
+    svg1.append(cursor1, dot1)
+    cursors.push(cursor1)
+    box.append(svg1)
+
+    // 風速
+    const winds = rows.filter((row) => row.wind != null)
+    let svg2 = null
+    let dot2 = null
+    let yW = null
+    if (winds.length) {
+      const H2 = 58
+      const top = 12
+      const wh = 34
+      const wMax = Math.max(5, Math.ceil(Math.max(...winds.map((row) => row.wind))))
+      yW = (v) => top + ((wMax - v) / wMax) * wh
+      svg2 = s("svg", { viewBox: `0 0 ${W} ${H2}`, role: "img", "aria-label": `${station.name}過去 24 小時風速與風向` })
+      for (const tick of ticks) svg2.append(s("line", { class: tick.midnight ? "midnight" : "grid", x1: x(tick.t), x2: x(tick.t), y1: top, y2: top + wh }))
+      svg2.append(s("line", { class: "grid", x1: L, x2: W - R, y1: top + wh, y2: top + wh }))
+      svg2.append(s("text", { class: "axis", x: L - 5, y: top + 4, "text-anchor": "end", text: wMax }))
+      svg2.append(s("text", { class: "axis", x: L - 5, y: top + wh, "text-anchor": "end", text: "m/s" }))
+      let d = ""
+      let prev = null
+      for (const row of winds) {
+        d += `${!prev || row.t - prev.t > 30 * 60000 ? "M" : "L"}${x(row.t).toFixed(1)},${yW(row.wind).toFixed(1)}`
+        prev = row
+      }
+      svg2.append(s("path", { d, fill: "none", stroke: "#9fb6d0", "stroke-width": 1.6, "stroke-linejoin": "round" }))
+      for (const row of winds) {
+        if (jst(row.t).mi !== 0 || jst(row.t).h % 2 !== 0) continue
+        const bearing = downwind(row.dir)
+        if (bearing < 0) continue
+        svg2.append(
+          s("path", {
+            d: "M0,-5 L3.4,2.6 L0,1 L-3.4,2.6 Z",
+            fill: colorFor(SCALES.wind, row.wind) ?? "#d8dde6",
+            transform: `translate(${x(row.t).toFixed(1)} 5) rotate(${bearing})`,
+          }),
+        )
+      }
+      const cursor2 = s("line", { class: "cursor", y1: top, y2: top + wh, visibility: "hidden" })
+      dot2 = s("circle", { r: 3, fill: "#f4efe6", visibility: "hidden" })
+      svg2.append(cursor2, dot2)
+      cursors.push(cursor2)
+      box.append(svg2)
+    }
+    box.append(
+      h(
+        "div",
+        { class: "legend-inline" },
+        temps.length ? h("span", {}, h("i", { style: "background:linear-gradient(90deg,#4aa8ff,#8ddc9b,#f7d154)" }), "氣溫") : null,
+        h("span", {}, h("i", { style: "background:#8cc4ff;height:6px;width:6px" }), "10 分鐘雨量"),
+        winds.length ? h("span", {}, h("i", { style: "background:#9fb6d0" }), "風速，箭頭為風的去向") : null,
+      ),
+    )
+
+    const latest = rows.at(-1)
+    const describe = (row) => {
+      const bits = [hhmm(row.t)]
+      if (row.temp != null) bits.push(`${fmt(row.temp)}°C`)
+      if (row.rain != null) bits.push(`雨 ${fmt(row.rain)} mm`)
+      if (row.wind != null) bits.push(`${windFromCode(row.dir).label} ${fmt(row.wind)} m/s`)
+      if (row.hum != null) bits.push(`濕度 ${Math.round(row.hum)}%`)
+      return bits.join("　")
+    }
+    readout.textContent = describe(latest)
+    const show = (row) => {
+      readout.textContent = describe(row)
+      const cx = x(row.t)
+      for (const line of cursors) {
+        line.setAttribute("x1", cx)
+        line.setAttribute("x2", cx)
+        line.setAttribute("visibility", "visible")
+      }
+      if (row.temp != null && temps.length) {
+        dot1.setAttribute("cx", cx)
+        dot1.setAttribute("cy", y(row.temp))
+        dot1.setAttribute("visibility", "visible")
+      } else dot1.setAttribute("visibility", "hidden")
+      if (dot2 && row.wind != null) {
+        dot2.setAttribute("cx", cx)
+        dot2.setAttribute("cy", yW(row.wind))
+        dot2.setAttribute("visibility", "visible")
+      } else dot2?.setAttribute("visibility", "hidden")
+    }
+    const hide = () => {
+      readout.textContent = describe(latest)
+      for (const line of cursors) line.setAttribute("visibility", "hidden")
+      dot1.setAttribute("visibility", "hidden")
+      dot2?.setAttribute("visibility", "hidden")
+    }
+    const onMove = (event) => {
+      const rect = event.currentTarget.getBoundingClientRect()
+      const vx = ((event.clientX - rect.left) / rect.width) * W
+      const t = data.from + ((vx - L) / (W - L - R)) * (data.to - data.from)
+      let lo = 0
+      let hi = rows.length - 1
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1
+        if (rows[mid].t < t) lo = mid
+        else hi = mid
+      }
+      show(Math.abs(rows[lo].t - t) < Math.abs(rows[hi].t - t) ? rows[lo] : rows[hi])
+    }
+    for (const svg of [svg1, svg2]) {
+      if (!svg) continue
+      svg.addEventListener("pointermove", onMove)
+      svg.addEventListener("pointerdown", onMove)
+      svg.addEventListener("pointerleave", hide)
+    }
+    return box
+  }
+
+  function stationDetail(station) {
+    const trend = state.trend?.sid === station.id ? state.trend.data : null
+    const daily = trend?.daily
+    const pinned = state.pins.includes(station.id)
+    const wind = windFromCode(station.windDir)
+    const snow = snowOf(station.id)
+    const facts = [
+      ["風", station.wind == null ? null : [windArrow(station.windDir), h("span", { class: "dir", text: ` ${wind.label}` }), fmt(station.wind), h("small", { text: "m/s" })], "wide"],
+      ["最大瞬間", daily?.gust == null ? null : [fmt(daily.gust), h("small", { text: `m/s ${daily.gustAt}` })]],
+      ["1 小時雨", station.rain1h == null ? null : [fmt(station.rain1h), h("small", { text: "mm" })]],
+      ["24 小時雨", station.rain24h == null ? null : [fmt(station.rain24h), h("small", { text: "mm" })]],
+      ["濕度", station.humidity == null ? null : [String(Math.round(station.humidity)), h("small", { text: "%" })]],
+      ["海面氣壓", station.pressure == null ? null : [fmt(station.pressure), h("small", { text: "hPa" })]],
+      ["積雪", snow == null ? null : [String(Math.round(snow)), h("small", { text: "cm" })]],
+      ["日照", station.sun1h == null ? null : [fmt(station.sun1h), h("small", { text: "小時／1h" })]],
+    ].filter(([, value]) => value != null)
+    const near = nearest(station.lat, station.lon, 5, (item) => item.temp != null || item.rain1h != null, station.id)
+    return h(
+      "article",
+      { class: "station", id: "station-detail" },
+      h(
+        "div",
+        { class: "station-top" },
+        h(
+          "div",
+          {},
+          h("h2", { text: station.name }),
+          h(
+            "div",
+            { class: "sub" },
+            h("span", { text: station.region }),
+            h("span", { text: station.en || station.kana }),
+            h("span", { text: `海拔 ${Math.round(station.alt)} m` }),
           ),
-      selected?.overview
+        ),
+        h(
+          "div",
+          { class: "station-actions" },
+          h(
+            "button",
+            { type: "button", class: "pin", "aria-pressed": pinned ? "true" : "false", onclick: () => togglePin(station.id) },
+            icon("star"),
+            pinned ? "已關注" : "關注",
+          ),
+          h("button", { type: "button", class: "icon-btn", "aria-label": "關閉測站詳情", title: "關閉", onclick: clearSelection }, icon("close")),
+        ),
+      ),
+      h(
+        "div",
+        { class: "nowline" },
+        h(
+          "span",
+          { class: "t", style: station.temp == null ? null : `color:${colorFor(SCALES.temp, station.temp)}` },
+          station.temp == null ? "—" : fmt(station.temp),
+          station.temp == null ? null : h("small", { text: "°C" }),
+        ),
+        daily && (daily.max != null || daily.min != null)
+          ? h(
+              "span",
+              { class: "hilo" },
+              h("span", {}, "今日最高 ", h("span", { class: "num hi", text: daily.max == null ? "—" : `${fmt(daily.max)}°` }), daily.maxAt ? `　${daily.maxAt}` : ""),
+              h("span", {}, "今日最低 ", h("span", { class: "num lo", text: daily.min == null ? "—" : `${fmt(daily.min)}°` }), daily.minAt ? `　${daily.minAt}` : ""),
+            )
+          : h("span", { class: "hilo" }, h("span", { text: state.report.amedasAt ? `${hhmm(state.report.amedasAt)} 觀測` : "" })),
+      ),
+      facts.length ? h("dl", { class: "facts" }, facts.map(([label, value, cls]) => h("div", { class: cls || null }, h("dt", { text: label }), h("dd", {}, value)))) : null,
+      trendView(station),
+      near.length
         ? h(
-            "article",
-            { class: "card" },
-            h("p", { class: "section-label", text: `${selected.area} · 概況原文` }),
-            h("p", { class: "overview", text: selected.overview }),
-            selected.wind ? h("p", { text: `風：${selected.wind}` }) : null,
+            "div",
+            { class: "section", style: "margin-top:16px" },
+            sectionHead("附近測站"),
+            h(
+              "ul",
+              { class: "rows" },
+              near.map(({ station: item, km }) =>
+                h("li", {}, stationRow(item, { meta: h("span", { class: "meta" }, h("span", { text: fmtKm(km) }), windText(item)) })),
+              ),
+            ),
           )
         : null,
     )
   }
 
+  function rankingList() {
+    const report = state.report
+    let rows = []
+    let value = null
+    if (state.rank === "cold" || state.rank === "hot") {
+      rows = report.stations.filter((station) => station.temp != null).sort((a, b) => (state.rank === "cold" ? a.temp - b.temp : b.temp - a.temp))
+    } else if (state.rank === "wind") {
+      rows = report.stations.filter((station) => station.wind != null).sort((a, b) => b.wind - a.wind)
+      value = (station) => h("span", { class: "big" }, fmt(station.wind), h("small", { text: "m/s" }))
+    } else if (state.rank === "rain") {
+      rows = report.stations.filter((station) => (station.rain1h ?? 0) > 0).sort((a, b) => b.rain1h - a.rain1h || (b.rain24h ?? 0) - (a.rain24h ?? 0))
+      value = (station) => h("span", { class: "big" }, fmt(station.rain1h), h("small", { text: "mm" }))
+    } else if (state.rank === "snow") {
+      rows = snowReady() ? report.stations.filter((station) => (snowOf(station.id) ?? 0) > 0).sort((a, b) => snowOf(b.id) - snowOf(a.id)) : []
+      value = (station) => h("span", { class: "big" }, String(Math.round(snowOf(station.id))), h("small", { text: "cm" }))
+    }
+    rows = rows.slice(0, 10)
+    const amedas = sourceOf("amedas")
+    const emptyText = !report.stations.length
+      ? `測站資料暫時取不到${amedas?.detail ? `（${amedas.detail}）` : ""}，下一輪更新會自動再試。`
+      : state.rank === "rain" ? "現在全國沒有測到降雨。" : state.rank === "snow" ? (snowReady() ? "現在沒有測站觀測到積雪。" : "積雪資料讀取中（每小時整點更新）。") : "沒有資料。"
+    return h(
+      "div",
+      { class: "section" },
+      h(
+        "div",
+        { class: "pane-bar" },
+        h("h3", { class: "lead", style: "font-weight:500", text: "全國排行" }),
+        seg(RANKS, state.rank, (id) => {
+          state.rank = id
+          savePrefs()
+          if (id === "snow") ensureSnow()
+          paintDesk()
+        }, "排行項目"),
+      ),
+      rows.length
+        ? h(
+            "ul",
+            { class: "rows" },
+            rows.map((station, i) => h("li", {}, stationRow(station, { rank: i + 1, value: value ? value(station) : null }))),
+          )
+        : empty(emptyText),
+    )
+  }
+
+  function stationResults(query, matches) {
+    if (!query) return rankingList()
+    return h(
+      "div",
+      { class: "section", style: "margin-top:8px" },
+      matches.length
+        ? h("ul", { class: "rows" }, matches.map((station) => h("li", {}, stationRow(station))))
+        : empty(`找不到「${query}」。可以試試日文漢字、假名或英文站名。`),
+    )
+  }
+
   function stationPane() {
     const report = state.report
-    const source = sourceOf("amedas")
-    const query = state.query.trim()
-    const matches = query && report ? report.stations.filter((station) => stationMatches(station, query)).slice(0, 12) : []
-    const windy = report
-      ? [...report.stations].filter((station) => (station.wind ?? 0) >= 8).sort((a, b) => (b.wind ?? 0) - (a.wind ?? 0)).slice(0, 5)
-      : []
     const selected = selectedStation()
+    const query = state.query.trim()
+    const matches = query ? searchStations(query, 15) : []
     const input = h("input", {
       id: "station-query",
       type: "search",
-      placeholder: "搜尋測站，例如 稚内、Tokyo",
-      "aria-label": "搜尋測站",
+      placeholder: "搜尋測站或地區，例如 稚內、廣島、Tokyo",
+      "aria-label": "搜尋測站或地區",
       autocomplete: "off",
+      enterkeyhint: "search",
       value: state.query,
     })
+    const results = h("div", { id: "station-results" }, stationResults(query, matches))
     input.addEventListener("input", () => {
       state.query = input.value
-      paintDesk()
+      const next = state.query.trim()
+      results.replaceChildren(stationResults(next, next ? searchStations(next, 15) : []))
     })
-    return h(
-      "div",
-      { class: "stack" },
-      h("p", {
-        class: "lead",
-        text: source?.ok ? `${source.detail} · 有雨 ${report.counts.raining} 站` : source?.detail || "測站讀取中。",
-      }),
-      h("div", { class: "search" }, input),
-      selected ? stationFacts(selected) : null,
-      query
-        ? matches.length === 0
-          ? h("p", { class: "meta", text: "沒有符合的測站。" })
-          : h("ul", { class: "list" }, matches.map((station) => h("li", {}, stationButton(station))))
-        : [
-            h("p", { class: "section-label", text: "風速 8 m/s 以上" }),
-            windy.length === 0
-              ? h("p", { class: "meta", text: report ? "現在沒有測站達到這個風速。" : "測站讀取中。" })
-              : h("ul", { class: "list" }, windy.map((station) => h("li", {}, stationButton(station)))),
-          ],
-    )
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        const [first] = searchStations(state.query, 1)
+        if (first) focusStation(first)
+      }
+      if (event.key === "Escape") {
+        state.query = ""
+        input.value = ""
+        results.replaceChildren(stationResults("", []))
+      }
+    })
+    return [
+      selected ? stationDetail(selected) : null,
+      h("div", { class: "section" }, h("div", { class: "search" }, icon("search"), input)),
+      results,
+      selected || !report.stations.length
+        ? null
+        : h("p", { class: "note" }, `${sourceOf("amedas")?.detail ?? ""}。現在有雨 ${report.counts.raining} 站、0°C 以下 ${report.counts.freezing} 站。`),
+    ]
   }
 
   function footnotes() {
     return [
-      h("p", {
-        class: "note",
-        text: "畫面讀的是氣象廳公開網：アメダス約每 10 分鐘、地震與警報隨公報更新。這不是緊急地震速報。避難與防災以氣象廳和當地政府為準。",
-      }),
+      h(
+        "p",
+        { class: "note" },
+        "資料直接讀自日本氣象廳公開網：アメダス每 10 分鐘、地震與警報隨公報更新。這不是緊急地震速報；避難與防災請以氣象廳和當地政府為準。",
+      ),
       h(
         "p",
         { class: "links" },
-        h("a", { href: "https://www.jma.go.jp/bosai/map.html", target: "_blank", rel: "noreferrer", text: "防災天氣圖" }),
-        h("a", { href: "https://www.jma.go.jp/bosai/quake/", target: "_blank", rel: "noreferrer", text: "地震情報" }),
-        h("a", { href: EXTRA_FEED, target: "_blank", rel: "noreferrer", text: "警報 XML" }),
+        h("a", { href: "https://www.jma.go.jp/bosai/warning/", target: "_blank", rel: "noreferrer", text: "氣象廳警報・注意報" }),
+        h("a", { href: "https://www.jma.go.jp/bosai/map.html#contents=earthquake_map", target: "_blank", rel: "noreferrer", text: "地震情報" }),
+        h("a", { href: "https://www.jma.go.jp/bosai/map.html#contents=amedas", target: "_blank", rel: "noreferrer", text: "アメダス" }),
+        h("a", { href: "https://www.jma.go.jp/bosai/map.html#contents=tsunami", target: "_blank", rel: "noreferrer", text: "津波" }),
       ),
     ]
   }
 
   function paintDesk() {
     const pane = $("pane")
-    const keepFocus = document.activeElement?.id === "station-query"
+    const active = document.activeElement
+    const keepFocus = active?.id === "station-query"
+    const caret = keepFocus ? active.selectionStart : 0
     const scroll = pane.scrollTop
     clear(pane)
-    if (!state.report && !state.refreshError) {
-      pane.append(emptyBox("正在讀取氣象廳公開資料…"))
-    } else if (!state.report) {
-      pane.append(emptyBox(state.refreshError || "資料暫時取不到。"))
-    } else if (state.tab === "quake") pane.append(quakePane())
-    else if (state.tab === "warning") pane.append(warningPane())
-    else if (state.tab === "weather") pane.append(weatherPane())
-    else pane.append(stationPane())
-    for (const node of footnotes()) pane.append(node)
+    if (!state.report && !state.refreshError) pane.append(empty("正在讀取氣象廳公開資料…"))
+    else if (!state.report) pane.append(empty(state.refreshError || "資料暫時取不到。", "請稍後按右上角「更新」再試一次。"))
+    else if (state.tab === "pins") append(pane, pinsPane())
+    else if (state.tab === "quake") append(pane, quakePane())
+    else if (state.tab === "warning") append(pane, warningPane())
+    else if (state.tab === "weather") append(pane, weatherPane())
+    else append(pane, stationPane())
+    append(pane, footnotes())
     if (keepFocus) {
       const input = $("station-query")
       if (input) {
         input.focus()
-        const end = input.value.length
-        input.setSelectionRange(end, end)
+        input.setSelectionRange(caret, caret)
       }
+    }
+    pane.scrollTop = scroll
+  }
+
+  /* ═══ Map UI ═════════════════════════════════════════════════ */
+
+  function paintLayers() {
+    const box = $("layers")
+    clear(box)
+    LAYERS.forEach(([id, label], i) => {
+      const on = state.layer === id
+      box.append(
+        h("button", {
+          type: "button",
+          class: "layer",
+          role: "radio",
+          "aria-checked": on ? "true" : "false",
+          tabindex: on ? "0" : "-1",
+          title: `${label}（${i + 1}）`,
+          text: label,
+          onclick: () => setLayer(id),
+        }),
+      )
+    })
+  }
+
+  $("layers").addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return
+    const index = LAYERS.findIndex(([id]) => id === state.layer)
+    const next = LAYERS[(index + (event.key === "ArrowRight" ? 1 : LAYERS.length - 1)) % LAYERS.length][0]
+    setLayer(next)
+    $("layers").querySelector('[aria-checked="true"]')?.focus()
+    event.preventDefault()
+  })
+
+  function bins(scale) {
+    const width = narrowQuery.matches ? 18 : 22
+    return [
+      h("div", { class: "bins" }, scale.colors.map((color) => h("i", { style: `background:${color};width:${width}px` }))),
+      h(
+        "div",
+        { class: "ticks", style: `width:${scale.colors.length * width}px` },
+        scale.steps.map((stop, i) => h("span", { style: `left:${(i + 1) * width}px`, text: stop })),
+      ),
+    ]
+  }
+
+  function paintLegend() {
+    const box = $("legend")
+    clear(box)
+    const report = state.report
+    const legend = h("div", { class: "legend glass" })
+    const stat = (...bits) => h("span", { class: "stat" }, bits)
+    if (state.layer === "quake") {
+      const week = (report?.quakes ?? []).filter((quake) => state.now - Date.parse(quake.time) < 7 * 24 * HOUR).length
+      legend.append(
+        h("div", { class: "legend-top" }, h("span", { text: "最大震度" }), report ? stat(`近 7 天 ${week} 次`) : null),
+        h("div", { class: "legend-quake" }, ["1", "2", "3", "4", "5-", "5+", "6-", "6+", "7"].map((maxi) => qBadge(maxi, true))),
+        h("p", { class: "legend-note", text: "圓越大規模越大，顏色越淡發生越久" }),
+      )
     } else {
-      pane.scrollTop = scroll
+      const key = state.layer === "rain" && state.rainMode === "24h" ? "rain24" : state.layer
+      const scale = SCALES[key]
+      let info = null
+      if (report && state.layer === "temp" && report.counts.freezing) info = stat(`0°C 以下 ${report.counts.freezing} 站`)
+      if (report && state.layer === "rain") info = stat(`有雨 ${report.counts.raining} 站`)
+      if (report && state.layer === "wind") info = stat(`10 m/s 以上 ${report.counts.windy} 站`)
+      if (state.layer === "snow") {
+        const count = snowReady() ? report.stations.filter((station) => (snowOf(station.id) ?? 0) > 0).length : null
+        info = stat(count == null ? "讀取中" : `有積雪 ${count} 站`)
+      }
+      legend.append(
+        h(
+          "div",
+          { class: "legend-top" },
+          h("span", { text: `${scale.title}　${scale.unit}` }),
+          info,
+          state.layer === "rain"
+            ? seg(
+                [
+                  ["1h", "1 小時"],
+                  ["24h", "24 小時"],
+                ],
+                state.rainMode,
+                (id) => {
+                  state.rainMode = id
+                  savePrefs()
+                  paintLegend()
+                  applyLayer()
+                },
+                "雨量時段",
+              )
+            : null,
+        ),
+        ...bins(scale),
+      )
+      if (state.layer === "wind") legend.append(h("p", { class: "legend-note", text: "箭頭指向風吹去的方向，只畫 2 m/s 以上" }))
+      if (state.layer === "snow") legend.append(h("p", { class: "legend-note", text: "積雪深每小時整點觀測" }))
+    }
+    box.append(legend)
+  }
+
+  function paintPick() {
+    const box = $("pick")
+    clear(box)
+    const station = selectedStation()
+    const quake = selectedQuake()
+    if (station) {
+      const pinned = state.pins.includes(station.id)
+      const snow = snowOf(station.id)
+      box.append(
+        h(
+          "div",
+          { class: "pick glass", role: "group", "aria-label": `${station.name} 即時觀測` },
+          h(
+            "div",
+            { class: "pick-top" },
+            h("h3", {}, station.name, h("span", { class: "region", text: station.region })),
+            h(
+              "div",
+              { class: "pick-actions" },
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "icon-btn",
+                  "aria-pressed": pinned ? "true" : "false",
+                  "aria-label": pinned ? "取消關注" : "關注這個測站",
+                  title: pinned ? "取消關注" : "關注這個測站",
+                  onclick: () => togglePin(station.id),
+                },
+                icon("star"),
+              ),
+              h("button", { type: "button", class: "icon-btn", "aria-label": "取消選取", title: "取消選取（Esc）", onclick: clearSelection }, icon("close")),
+            ),
+          ),
+          h(
+            "div",
+            { class: "pick-vals" },
+            station.temp != null ? h("span", { class: "t" }, fmt(station.temp), h("small", { text: "°C" })) : null,
+            windText(station),
+            station.rain1h != null ? h("span", {}, "雨 ", h("span", { class: "num", text: fmt(station.rain1h) }), " mm") : null,
+            station.humidity != null ? h("span", {}, "濕度 ", h("span", { class: "num", text: Math.round(station.humidity) }), "%") : null,
+            snow != null && snow > 0 ? h("span", {}, "積雪 ", h("span", { class: "num", text: Math.round(snow) }), " cm") : null,
+          ),
+          h(
+            "div",
+            { class: "pick-foot" },
+            h("span", { text: state.report.amedasAt ? `${hhmm(state.report.amedasAt)} 觀測` : "" }),
+            narrowQuery.matches
+              ? h(
+                  "button",
+                  {
+                    type: "button",
+                    onclick: () => {
+                      if (state.tab !== "station") setTab("station")
+                      requestAnimationFrame(() => $("station-detail")?.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "start" }))
+                    },
+                  },
+                  "24 小時趨勢 ↓",
+                )
+              : null,
+          ),
+        ),
+      )
+    } else if (quake) {
+      box.append(
+        h(
+          "div",
+          { class: "pick glass quake", role: "group", "aria-label": `${quake.name} 地震` },
+          h(
+            "div",
+            { class: "pick-top" },
+            qBadge(quake.maxi),
+            h(
+              "div",
+              {},
+              h("h3", { text: quake.name }),
+              h(
+                "div",
+                { class: "pick-vals", style: "margin-top:2px" },
+                h("span", { class: "num", text: quake.mag == null ? "規模不明" : `M${quake.mag.toFixed(1)}` }),
+                h("span", { text: quake.depthKm == null ? "深度不明" : `深度 ${fmt(quake.depthKm, 0)} km` }),
+              ),
+            ),
+            h(
+              "div",
+              { class: "pick-actions" },
+              h("button", { type: "button", class: "icon-btn", "aria-label": "取消選取", title: "取消選取（Esc）", onclick: clearSelection }, icon("close")),
+            ),
+          ),
+          h("div", { class: "pick-foot" }, h("span", {}, `${mdhm(quake.time)}　`, ago(quake.time))),
+        ),
+      )
     }
   }
+
+  /* 地圖搜尋 */
+  function suggestions() {
+    return state.mapQuery.trim() ? searchStations(state.mapQuery, 8) : []
+  }
+
+  function paintSuggest() {
+    const list = $("suggest")
+    const input = $("map-query")
+    clear(list)
+    const query = state.mapQuery.trim()
+    if (!query || !state.report) {
+      list.hidden = true
+      input.setAttribute("aria-expanded", "false")
+      return
+    }
+    list.hidden = false
+    input.setAttribute("aria-expanded", "true")
+    const matches = suggestions()
+    if (!matches.length) {
+      list.append(h("li", { class: "none", text: "找不到這個測站或地區" }))
+      return
+    }
+    matches.forEach((station, i) => {
+      list.append(
+        h(
+          "li",
+          { role: "option", "aria-selected": i === state.suggestIndex ? "true" : "false" },
+          h(
+            "button",
+            {
+              type: "button",
+              tabindex: "-1",
+              class: i === state.suggestIndex ? "active" : null,
+              onmousedown: (event) => event.preventDefault(),
+              onclick: () => focusStation(station),
+            },
+            h("span", {}, station.name, h("span", { class: "region", text: station.region })),
+            h("span", { class: "num", text: station.temp == null ? "" : `${fmt(station.temp)}°` }),
+          ),
+        ),
+      )
+    })
+  }
+
+  function openFinder() {
+    $("finder").classList.add("open")
+    const input = $("map-query")
+    input.focus()
+    input.select()
+  }
+
+  function closeFinder() {
+    $("finder").classList.remove("open")
+    state.suggestIndex = -1
+    paintSuggest()
+  }
+
+  /* ═══ Map rendering ══════════════════════════════════════════ */
 
   function collection(features) {
     return { type: "FeatureCollection", features }
   }
 
   function stationFeatures() {
+    const report = state.report
+    if (!report) return collection([])
     return collection(
-      (state.report?.stations ?? []).map((station) => ({
-        type: "Feature",
-        geometry: { type: "Point", coordinates: [station.lon, station.lat] },
-        properties: {
-          kind: "station",
-          id: station.id,
-          name: station.name,
-          temp: station.temp,
-          hasTemp: station.temp == null ? 0 : 1,
-          rain: station.rain1h ?? 0,
-          wind: station.wind ?? 0,
-          bearing: downwindBearing(station.windDir),
-          windLabel: windFromCode(station.windDir).label,
-        },
-      })),
+      report.stations.map((station) => {
+        const snow = snowOf(station.id)
+        return {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [station.lon, station.lat] },
+          properties: {
+            kind: "station",
+            id: station.id,
+            name: station.name,
+            region: station.region,
+            major: station.major ? 1 : 0,
+            t: station.temp == null ? 0 : 1,
+            temp: station.temp ?? 0,
+            tl: station.temp == null ? "" : fmt(station.temp).replace("−", "-"),
+            r: station.rain1h == null ? 0 : 1,
+            rain: station.rain1h ?? 0,
+            rl: station.rain1h ? fmt(station.rain1h) : "",
+            r24: station.rain24h == null ? 0 : 1,
+            rain24: station.rain24h ?? 0,
+            r24l: station.rain24h ? fmt(station.rain24h, station.rain24h < 10 ? 1 : 0) : "",
+            w: station.wind == null ? 0 : 1,
+            wind: station.wind ?? 0,
+            wl: station.wind == null ? "" : fmt(station.wind),
+            bearing: downwind(station.windDir),
+            s: snow == null ? 0 : 1,
+            snow: snow ?? 0,
+            sl: snow ? String(Math.round(snow)) : "",
+          },
+        }
+      }),
     )
   }
 
@@ -1438,70 +3023,94 @@ function restartBar() {
           id: quake.id,
           name: quake.name,
           mag: quake.mag ?? 1,
-          magLabel: quake.mag == null ? "—" : quake.mag.toFixed(1),
+          ml: quake.mag == null ? "" : `M${quake.mag.toFixed(1)}`,
           maxi: quake.maxi,
+          rank: intensityRank(quake.maxi),
+          age: Math.max(0, (state.now - Date.parse(quake.time)) / HOUR),
+          time: quake.time,
         },
       })),
     )
   }
 
-  function windArrow() {
+  function windArrowImage() {
+    const size = 48
     const canvas = document.createElement("canvas")
-    canvas.width = 48
-    canvas.height = 48
-    const context = canvas.getContext("2d")
-    context.translate(24, 24)
-    context.strokeStyle = "#f4efe6"
-    context.fillStyle = "#f4efe6"
-    context.lineWidth = 3
-    context.lineCap = "round"
-    context.beginPath()
-    context.moveTo(0, 14)
-    context.lineTo(0, -10)
-    context.stroke()
-    context.beginPath()
-    context.moveTo(0, -16)
-    context.lineTo(8, -5)
-    context.lineTo(-8, -5)
-    context.closePath()
-    context.fill()
-    return context.getImageData(0, 0, 48, 48)
+    canvas.width = size
+    canvas.height = size
+    const ctx = canvas.getContext("2d")
+    ctx.translate(size / 2, size / 2)
+    ctx.fillStyle = "#ffffff"
+    ctx.beginPath()
+    ctx.moveTo(0, -18)
+    ctx.lineTo(10, -4)
+    ctx.lineTo(3, -6)
+    ctx.lineTo(3, 16)
+    ctx.lineTo(-3, 16)
+    ctx.lineTo(-3, -6)
+    ctx.lineTo(-10, -4)
+    ctx.closePath()
+    ctx.fill()
+    return ctx.getImageData(0, 0, size, size)
   }
+
+  const RADIUS = ["interpolate", ["linear"], ["zoom"], 4, 2.6, 6, 3.8, 8, 5.6, 10, 8]
 
   function applyLayer() {
     if (!map || !mapReady) return
     const layer = state.layer
+    const show = (id, on) => map.setLayoutProperty(id, "visibility", on ? "visible" : "none")
     const circles = "stations-circle"
-    if (layer === "wind") {
-      map.setLayoutProperty(circles, "visibility", "none")
-      map.setLayoutProperty("wind-arrow", "visibility", "visible")
-    } else {
-      map.setLayoutProperty(circles, "visibility", "visible")
-      map.setLayoutProperty("wind-arrow", "visibility", "none")
+    const labels = "stations-label"
+    show(circles, layer === "temp" || layer === "rain" || layer === "snow")
+    show("wind-arrow", layer === "wind")
+    show(labels, layer !== "quake")
+    for (const id of ["quakes-glow", "quakes-core", "quakes-label"]) show(id, layer === "quake")
+    map.setLayoutProperty(labels, "text-offset", layer === "wind" ? [0, 1.35] : [0, 0.75])
+    if (layer === "temp") {
+      map.setFilter(circles, ["==", ["get", "t"], 1])
+      map.setPaintProperty(circles, "circle-color", stepExpr(SCALES.temp, "temp"))
+      map.setPaintProperty(circles, "circle-radius", RADIUS)
+      map.setPaintProperty(circles, "circle-opacity", 0.95)
+      map.setLayoutProperty(circles, "circle-sort-key", ["get", "major"])
+      map.setFilter(labels, ["==", ["get", "t"], 1])
+      map.setLayoutProperty(labels, "text-field", ["get", "tl"])
+      map.setLayoutProperty(labels, "symbol-sort-key", ["-", 1, ["get", "major"]])
+    } else if (layer === "rain" || layer === "snow") {
+      const isSnow = layer === "snow"
+      const prop = isSnow ? "snow" : state.rainMode === "24h" ? "rain24" : "rain"
+      const has = isSnow ? "s" : state.rainMode === "24h" ? "r24" : "r"
+      const label = isSnow ? "sl" : state.rainMode === "24h" ? "r24l" : "rl"
+      const scale = isSnow ? SCALES.snow : state.rainMode === "24h" ? SCALES.rain24 : SCALES.rain
+      const wet = [">", ["get", prop], 0]
+      map.setFilter(circles, ["==", ["get", has], 1])
+      map.setPaintProperty(circles, "circle-color", ["case", wet, stepExpr(scale, prop), "#5a534b"])
+      map.setPaintProperty(circles, "circle-radius", ["interpolate", ["linear"], ["zoom"], 4, ["case", wet, 3.2, 1.5], 7, ["case", wet, 5.6, 2.4], 10, ["case", wet, 9, 4]])
+      map.setPaintProperty(circles, "circle-opacity", ["case", wet, 0.96, 0.55])
+      map.setLayoutProperty(circles, "circle-sort-key", ["get", prop])
+      map.setFilter(labels, wet)
+      map.setLayoutProperty(labels, "text-field", ["get", label])
+      map.setLayoutProperty(labels, "symbol-sort-key", ["-", 0, ["get", prop]])
+    } else if (layer === "wind") {
+      map.setPaintProperty("wind-arrow", "icon-color", stepExpr(SCALES.wind, "wind"))
+      map.setFilter(labels, ["all", ["==", ["get", "w"], 1], [">=", ["get", "wind"], 2]])
+      map.setLayoutProperty(labels, "text-field", ["get", "wl"])
+      map.setLayoutProperty(labels, "symbol-sort-key", ["-", 0, ["get", "wind"]])
     }
-    if (layer === "rain") {
-      map.setFilter(circles, null)
-      map.setPaintProperty(circles, "circle-color", ["interpolate", ["linear"], ["get", "rain"], 0, "#2a3338", 1, "#3cb8c9", 8, "#e7fbff", 30, "#ffffff"])
-      map.setPaintProperty(circles, "circle-opacity", ["case", [">", ["get", "rain"], 0], 0.95, 0.14])
-      map.setPaintProperty(circles, "circle-radius", ["interpolate", ["linear"], ["get", "rain"], 0, 2.1, 1, 5, 10, 9, 40, 15])
-    } else {
-      map.setFilter(circles, ["==", ["get", "hasTemp"], 1])
-      map.setPaintProperty(circles, "circle-color", [
-        "interpolate", ["linear"], ["get", "temp"],
-        -12, "#314e86", -2, "#6f93b8", 5, "#ead7b4", 12, "#e39a4a", 20, "#e15a32", 28, "#b42318",
-      ])
-      map.setPaintProperty(circles, "circle-opacity", layer === "quake" ? 0.2 : 0.92)
-      map.setPaintProperty(circles, "circle-radius", ["interpolate", ["linear"], ["zoom"], 3.8, 2.1, 6, 4.4, 9, 8])
-    }
-    const radius = layer === "quake" ? [0, 10, 3, 18, 5, 28, 7.5, 42] : [0, 7, 3, 12, 5, 20, 7.5, 32]
-    map.setPaintProperty("quakes-glow", "circle-radius", ["interpolate", ["linear"], ["coalesce", ["get", "mag"], 1], ...radius])
-    map.setPaintProperty("quakes-glow", "circle-opacity", layer === "quake" ? 0.28 : 0.16)
   }
 
-  function syncSources() {
+  let syncedReport = null
+  let syncedSnow = ""
+
+  function syncMap() {
     if (!map || !mapReady) return
-    map.getSource("stations")?.setData(stationFeatures())
-    map.getSource("quakes")?.setData(quakeFeatures())
+    const snowKey = `${snowCache.stamp}:${snowCache.values?.size ?? 0}`
+    if (state.report !== syncedReport || snowKey !== syncedSnow) {
+      map.getSource("stations")?.setData(stationFeatures())
+      map.getSource("quakes")?.setData(quakeFeatures())
+      syncedReport = state.report
+      syncedSnow = snowKey
+    }
     applyLayer()
     syncSelection()
     syncPulse()
@@ -1512,217 +3121,395 @@ function restartBar() {
     const station = selectedStation()
     const quake = selectedQuake()
     const point = station ? [station.lon, station.lat] : quake ? [quake.lon, quake.lat] : null
-    map.getSource("selected")?.setData(
-      point
-        ? collection([{ type: "Feature", geometry: { type: "Point", coordinates: point }, properties: {} }])
-        : collection([]),
-    )
+    map
+      .getSource("selected")
+      ?.setData(point ? collection([{ type: "Feature", geometry: { type: "Point", coordinates: point }, properties: {} }]) : collection([]))
   }
 
   function syncPulse() {
-    pulse?.remove()
-    pulse = null
-    if (!map || !mapReady || !window.maplibregl) return
     const latest = state.report?.quakes[0]
-    if (!latest) return
-    const age = Date.now() - Date.parse(latest.time)
-    if (age > 6 * 3600 * 1000) return
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    const element = document.createElement("div")
-    element.className = reduce ? "quake-dot" : "quake-pulse"
+    const fresh = latest && state.now - Date.parse(latest.time) < 6 * HOUR
+    if (!map || !mapReady || !fresh) {
+      pulse?.remove()
+      pulse = null
+      return
+    }
+    if (pulse && pulse._quakeId === latest.id) return
+    pulse?.remove()
+    const element = h("div", { class: reduceMotion.matches ? "quake-dot" : "quake-pulse", title: `最新地震：${latest.name}` })
     pulse = new maplibregl.Marker({ element, anchor: "center" }).setLngLat([latest.lon, latest.lat]).addTo(map)
+    pulse._quakeId = latest.id
   }
 
-  function tipNode(properties) {
-    const props = properties ?? {}
-    const root = h("div", { class: "sokkou-tip" })
-    root.append(h("p", { class: "sokkou-tip-title", text: String(props.name ?? "") }))
-    const meta = h("p")
-    if (props.kind === "quake") meta.textContent = `M${props.magLabel} · 震度 ${props.maxi || "—"}`
-    else if (Number(props.hasTemp) === 1) {
-      const rain = Number(props.rain)
-      meta.textContent = `${Number(props.temp).toFixed(1)}°C · ${props.windLabel}${rain > 0 ? ` · 雨 ${rain.toFixed(1)} mm` : ""}`
-    } else meta.textContent = String(props.windLabel ?? "沒有氣溫")
-    root.append(meta)
+  function tipNode(props, layer) {
+    const root = h("div", {})
+    if (props.kind === "quake") {
+      root.append(
+        h("p", { class: "tip-title" }, props.name, h("span", { text: hhmm(props.time) })),
+        h("p", { class: "tip-meta", text: `${props.ml || "規模不明"}　最大震度 ${intensityLabel(props.maxi)}` }),
+      )
+      return root
+    }
+    const station = state.report?.byId.get(String(props.id))
+    if (!station) return root
+    const bits = []
+    if (station.temp != null) bits.push(`${fmt(station.temp)}°C`)
+    if (station.wind != null) bits.push(`${windFromCode(station.windDir).label} ${fmt(station.wind)} m/s`)
+    if (layer === "rain") bits.unshift(state.rainMode === "24h" ? `24h ${fmt(station.rain24h)} mm` : `1h ${fmt(station.rain1h)} mm`)
+    else if (station.rain1h) bits.push(`雨 ${fmt(station.rain1h)} mm`)
+    const snow = snowOf(station.id)
+    if (layer === "snow" && snow != null) bits.unshift(`積雪 ${Math.round(snow)} cm`)
+    root.append(h("p", { class: "tip-title" }, station.name, h("span", { text: station.region })), h("p", { class: "tip-meta", text: bits.join("　") || "這站只觀測雨量" }))
     return root
   }
 
   function initMap() {
     if (!window.maplibregl) {
-      $("map-fallback").hidden = false
-      $("map-fallback").textContent = "地圖程式沒有載入，左側觀測仍可用。"
+      const fallback = $("map-fallback")
+      fallback.hidden = false
+      fallback.textContent = "地圖程式沒有載入，觀測欄仍可用。"
       return
     }
-    const narrow = window.matchMedia("(max-width: 959px)").matches
+    maplibregl.setMaxParallelImageRequests?.(16)
     map = new maplibregl.Map({
       container: "map",
       style: MAP_STYLE,
-      center: [VIEW.lon, VIEW.lat],
-      zoom: narrow ? 3.8 : VIEW.zoom,
+      bounds: JAPAN,
+      fitBoundsOptions: { padding: mapPadding() },
       attributionControl: { compact: true },
       minZoom: 3.2,
-      maxZoom: 11.5,
+      maxZoom: 12,
+      dragRotate: false,
+      pitchWithRotate: false,
+      cooperativeGestures: narrowQuery.matches,
+      locale: {
+        "CooperativeGesturesHandler.WindowsHelpText": "按住 Ctrl 並捲動來縮放地圖",
+        "CooperativeGesturesHandler.MacHelpText": "按住 ⌘ 並捲動來縮放地圖",
+        "CooperativeGesturesHandler.MobileHelpText": "用兩根手指移動地圖",
+        "NavigationControl.ZoomIn": "放大",
+        "NavigationControl.ZoomOut": "縮小",
+      },
     })
+    map.touchZoomRotate.disableRotation()
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right")
+    narrowQuery.addEventListener("change", (event) => {
+      if (event.matches) map.cooperativeGestures.enable()
+      else map.cooperativeGestures.disable()
+      paintLegend()
+      paintPick()
+    })
     map.on("load", () => {
-      map.addImage("wind-arrow", windArrow(), { pixelRatio: 2 })
+      const base = map.getStyle().layers.find((layer) => layer.type === "symbol" && Array.isArray(layer.layout?.["text-font"]) && layer.layout["text-font"].every((item) => typeof item === "string"))
+      if (base) labelFont = base.layout["text-font"]
+      map.addImage("wind-arrow", windArrowImage(), { pixelRatio: 2, sdf: true })
       const empty = collection([])
       map.addSource("stations", { type: "geojson", data: empty })
       map.addSource("quakes", { type: "geojson", data: empty })
       map.addSource("selected", { type: "geojson", data: empty })
       const intensity = [
         "match", ["get", "maxi"],
-        "1", "#e7e8f3", "2", "#9ec0e6", "3", "#6fbe6a", "4", "#f2e15a",
-        "5-", "#f2b23a", "5+", "#ef7a2a", "6-", "#e23b2f", "6+", "#b41414", "7", "#7a1f6d",
-        "#b7aa9a",
+        "1", INTENSITY["1"][0], "2", INTENSITY["2"][0], "3", INTENSITY["3"][0], "4", INTENSITY["4"][0],
+        "5-", INTENSITY["5-"][0], "5+", INTENSITY["5+"][0], "6-", INTENSITY["6-"][0], "6+", INTENSITY["6+"][0], "7", INTENSITY["7"][0],
+        "#8a8178",
       ]
+      const fade = ["interpolate", ["linear"], ["get", "age"], 0, 1, 24, 0.75, 168, 0.35]
       map.addLayer({
         id: "stations-circle",
         type: "circle",
         source: "stations",
+        layout: { "circle-sort-key": ["get", "major"] },
         paint: {
-          "circle-color": "#e0b15a",
-          "circle-radius": 3,
-          "circle-opacity": 0.92,
-          "circle-stroke-width": 0.6,
-          "circle-stroke-color": "rgba(20,16,12,0.55)",
+          "circle-color": stepExpr(SCALES.temp, "temp"),
+          "circle-radius": RADIUS,
+          "circle-opacity": 0.95,
+          "circle-stroke-width": 0.8,
+          "circle-stroke-color": "rgba(12,10,8,0.7)",
         },
       })
       map.addLayer({
         id: "wind-arrow",
         type: "symbol",
         source: "stations",
-        filter: ["all", [">=", ["get", "wind"], 2], [">=", ["get", "bearing"], 0]],
+        filter: ["all", ["==", ["get", "w"], 1], [">=", ["get", "wind"], 2], [">=", ["get", "bearing"], 0]],
         layout: {
           "icon-image": "wind-arrow",
           "icon-rotate": ["get", "bearing"],
           "icon-rotation-alignment": "map",
           "icon-allow-overlap": false,
-          "icon-size": ["interpolate", ["linear"], ["get", "wind"], 2, 0.5, 10, 0.85, 20, 1.15],
+          "icon-padding": 0,
+          "icon-size": ["interpolate", ["linear"], ["get", "wind"], 2, 0.55, 10, 0.9, 20, 1.2],
+          "symbol-sort-key": ["-", 0, ["get", "wind"]],
           visibility: "none",
         },
+        paint: { "icon-color": stepExpr(SCALES.wind, "wind"), "icon-halo-color": "rgba(12,10,8,0.8)", "icon-halo-width": 1 },
+      })
+      map.addLayer({
+        id: "stations-label",
+        type: "symbol",
+        source: "stations",
+        minzoom: 6.3,
+        layout: {
+          "text-field": ["get", "tl"],
+          "text-font": labelFont,
+          "text-size": ["interpolate", ["linear"], ["zoom"], 6.3, 10.5, 9, 13],
+          "text-offset": [0, 0.75],
+          "text-anchor": "top",
+          "text-padding": 1,
+          "text-allow-overlap": false,
+          "symbol-sort-key": ["-", 1, ["get", "major"]],
+        },
+        paint: { "text-color": "#f4efe6", "text-halo-color": "rgba(12,10,8,0.92)", "text-halo-width": 1.5 },
       })
       map.addLayer({
         id: "quakes-glow",
         type: "circle",
         source: "quakes",
+        layout: { "circle-sort-key": ["get", "rank"], visibility: "none" },
         paint: {
           "circle-color": intensity,
-          "circle-radius": 12,
-          "circle-opacity": 0.16,
+          "circle-radius": ["interpolate", ["linear"], ["get", "mag"], 0, 7, 3, 12, 5, 22, 7.5, 40],
+          "circle-opacity": ["*", 0.26, fade],
           "circle-stroke-width": 1.5,
           "circle-stroke-color": intensity,
-          "circle-stroke-opacity": 0.9,
+          "circle-stroke-opacity": ["*", 0.9, fade],
         },
       })
       map.addLayer({
         id: "quakes-core",
         type: "circle",
         source: "quakes",
-        paint: {
-          "circle-color": intensity,
-          "circle-radius": 3.5,
-          "circle-stroke-width": 1,
-          "circle-stroke-color": "#16130f",
+        layout: { "circle-sort-key": ["get", "rank"], visibility: "none" },
+        paint: { "circle-color": intensity, "circle-radius": 4, "circle-opacity": fade, "circle-stroke-width": 1, "circle-stroke-color": "#16130f" },
+      })
+      map.addLayer({
+        id: "quakes-label",
+        type: "symbol",
+        source: "quakes",
+        minzoom: 5.2,
+        layout: {
+          "text-field": ["get", "ml"],
+          "text-font": labelFont,
+          "text-size": 11,
+          "text-anchor": "left",
+          "text-offset": [0.9, 0],
+          "symbol-sort-key": ["-", 0, ["get", "mag"]],
+          visibility: "none",
         },
+        paint: { "text-color": "#f4efe6", "text-halo-color": "rgba(12,10,8,0.92)", "text-halo-width": 1.4 },
       })
       map.addLayer({
         id: "selected-ring",
         type: "circle",
         source: "selected",
         paint: {
-          "circle-radius": 16,
+          "circle-radius": 14,
           "circle-color": "rgba(0,0,0,0)",
-          "circle-stroke-width": 2,
+          "circle-stroke-width": 2.4,
           "circle-stroke-color": "#e0b15a",
         },
       })
-      const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: "sokkou-popup" })
+      const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: "sokkou-popup", maxWidth: "280px" })
       const hideTip = () => {
         map.getCanvas().style.cursor = ""
         popup.remove()
       }
-      for (const layerId of ["stations-circle", "wind-arrow", "quakes-core"]) {
+      for (const layerId of ["stations-circle", "wind-arrow", "quakes-core", "quakes-glow"]) {
         map.on("mousemove", layerId, (event) => {
           const feature = event.features?.[0]
           if (!feature) return
           map.getCanvas().style.cursor = "pointer"
-          popup.setLngLat(event.lngLat).setDOMContent(tipNode(feature.properties)).addTo(map)
+          if (!hoverCapable.matches) return
+          popup.setLngLat(event.lngLat).setDOMContent(tipNode(feature.properties, state.layer)).addTo(map)
         })
         map.on("mouseleave", layerId, hideTip)
       }
       map.on("click", (event) => {
-        const features = map.queryRenderedFeatures(event.point, {
-          layers: ["quakes-core", "wind-arrow", "stations-circle"],
-        })
-        const feature = features?.[0]
-        const id = feature?.properties?.id
-        const kind = feature?.properties?.kind
-        if ((kind === "station" || kind === "quake") && id) {
-          state.selected = { kind, id: String(id) }
-          if (kind === "quake") state.tab = "quake"
-        } else state.selected = null
-        paint()
+        const pad = hoverCapable.matches ? 4 : 12
+        const box = [
+          [event.point.x - pad, event.point.y - pad],
+          [event.point.x + pad, event.point.y + pad],
+        ]
+        const layers = state.layer === "quake" ? ["quakes-core", "quakes-glow"] : ["wind-arrow", "stations-circle"]
+        const features = map.queryRenderedFeatures(box, { layers: layers.filter((id) => map.getLayoutProperty(id, "visibility") !== "none") })
+        let best = null
+        let bestD = Infinity
+        for (const feature of features) {
+          const [lon, lat] = feature.geometry.coordinates
+          const p = map.project([lon, lat])
+          const d = (p.x - event.point.x) ** 2 + (p.y - event.point.y) ** 2
+          if (d < bestD) {
+            best = feature
+            bestD = d
+          }
+        }
+        hideTip()
+        const id = best?.properties?.id
+        if (best?.properties?.kind === "station" && id) {
+          const station = state.report?.byId.get(String(id))
+          if (station) focusStation(station, { fly: false })
+        } else if (best?.properties?.kind === "quake" && id) {
+          const quake = state.report?.quakes.find((item) => item.id === String(id))
+          if (quake) focusQuake(quake, { fly: false })
+        } else if (state.selected) clearSelection()
       })
       mapReady = true
       $("map-fallback").hidden = true
-      syncSources()
+      syncMap()
       map.resize()
     })
-    window.setTimeout(() => {
-      if (!mapReady) {
+    map.on("error", (event) => {
+      if (!mapReady && /style|Failed to fetch/i.test(String(event?.error?.message ?? ""))) {
         const fallback = $("map-fallback")
         fallback.hidden = false
-        fallback.textContent = "地圖底圖暫時載入不到，左側觀測仍可用。"
       }
+    })
+    window.setTimeout(() => {
+      if (!mapReady) $("map-fallback").hidden = false
     }, 12000)
     new ResizeObserver(() => map?.resize()).observe($("map"))
   }
 
-let paintedAt = ""
-
-function paint() {
-  paintChrome()
-  paintExtremes()
-  paintTabs()
-  paintLayers()
-  paintLegend()
-  paintSelection()
-  paintSuggest()
-  paintDesk()
-  syncSources()
-  const at = state.report?.fetchedAt || ""
-  if (at !== paintedAt) {
-    paintedAt = at
-    restartBar()
+  function showMe(lat, lon) {
+    if (!map || !window.maplibregl) return
+    meMarker?.remove()
+    meMarker = new maplibregl.Marker({ element: h("div", { class: "me-dot", title: "你的位置" }) }).setLngLat([lon, lat]).addTo(map)
   }
-}
 
-  $("refresh").addEventListener("click", () => {
-    void refresh()
+  function locate() {
+    const button = $("locate")
+    if (!navigator.geolocation) {
+      toast("這個瀏覽器不支援定位")
+      return
+    }
+    if (!state.report?.stations.length) {
+      toast("測站資料還在讀取，稍後再試")
+      return
+    }
+    button.setAttribute("aria-busy", "true")
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        button.removeAttribute("aria-busy")
+        const { latitude: lat, longitude: lon } = position.coords
+        const [near] = nearest(lat, lon, 1, (station) => station.temp != null)
+        if (!near) {
+          toast("沒有可用的測站")
+          return
+        }
+        if (near.km > 60) {
+          toast(`你不在日本的測站附近，最近的是${near.station.name}，約 ${fmtKm(near.km)}`, 5200)
+          return
+        }
+        showMe(lat, lon)
+        focusStation(near.station)
+        toast(`離你最近的測站：${near.station.name}，約 ${fmtKm(near.km)}`)
+      },
+      (error) => {
+        button.removeAttribute("aria-busy")
+        toast(error.code === 1 ? "沒有定位權限，可在瀏覽器設定中允許" : "暫時無法取得位置")
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
+    )
+  }
+
+  /* ═══ Paint ══════════════════════════════════════════════════ */
+
+  function paint() {
+    paintHeader()
+    paintSync()
+    paintExtremes()
+    paintTabs()
+    paintDesk()
+    paintLayers()
+    paintLegend()
+    paintPick()
+    paintSuggest()
+    syncMap()
+  }
+
+  /* ═══ Events ═════════════════════════════════════════════════ */
+
+  $("refresh").addEventListener("click", () => void refresh({ force: true }))
+  $("fit").addEventListener("click", fitJapan)
+  $("locate").addEventListener("click", locate)
+  $("finder-toggle").addEventListener("click", openFinder)
+  $("health").addEventListener("click", (event) => {
+    event.stopPropagation()
+    state.healthOpen = !state.healthOpen
+    paintHealth()
   })
+  document.addEventListener("click", (event) => {
+    if (state.healthOpen && !event.target.closest("#health-panel, #health")) {
+      state.healthOpen = false
+      paintHealth()
+    }
+  })
+
   const mapQuery = $("map-query")
   mapQuery.addEventListener("input", () => {
     state.mapQuery = mapQuery.value
+    state.suggestIndex = mapQuery.value.trim() ? 0 : -1
     paintSuggest()
   })
   mapQuery.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
-      const first = state.report?.stations.find((station) => stationMatches(station, state.mapQuery))
-      if (first) {
+    const matches = suggestions()
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!matches.length) return
+      event.preventDefault()
+      const step = event.key === "ArrowDown" ? 1 : -1
+      state.suggestIndex = (state.suggestIndex + step + matches.length) % matches.length
+      paintSuggest()
+    } else if (event.key === "Enter") {
+      const pick = matches[Math.max(0, state.suggestIndex)]
+      if (pick) {
         event.preventDefault()
-        focusStation(first, true)
+        focusStation(pick)
+        mapQuery.blur()
       }
-    }
-    if (event.key === "Escape") {
+    } else if (event.key === "Escape") {
+      event.stopPropagation()
       state.mapQuery = ""
       mapQuery.value = ""
-      paintSuggest()
+      mapQuery.blur()
+      closeFinder()
+    }
+  })
+  mapQuery.addEventListener("blur", () => {
+    window.setTimeout(() => {
+      if (!state.mapQuery.trim()) closeFinder()
+    }, 120)
+  })
+
+  document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+    const target = event.target
+    const typing = target instanceof HTMLElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable)
+    if (event.key === "Escape") {
+      if (state.healthOpen) {
+        state.healthOpen = false
+        paintHealth()
+      } else if (!typing) clearSelection()
+      return
+    }
+    if (typing) return
+    if (event.key === "/") {
+      event.preventDefault()
+      openFinder()
+    } else if (/^[1-5]$/.test(event.key)) {
+      setLayer(LAYERS[Number(event.key) - 1][0])
+    } else if (event.key === "r" || event.key === "R") {
+      void refresh({ force: true })
     }
   })
 
+  /* ═══ Boot ═══════════════════════════════════════════════════ */
+
+  readHash()
   tickClock()
   window.setInterval(tickClock, 1000)
+  window.setInterval(() => {
+    state.now = Date.now()
+    refreshAgo()
+  }, 15000)
   paint()
   initMap()
 
@@ -1733,15 +3520,11 @@ function paint() {
     })
     .then((catalog) => {
       state.catalog = catalog
+      state.index = buildIndex(catalog)
       return refresh()
     })
     .catch((error) => {
       state.refreshError = errorMessage(error)
-      paintChrome()
-      paintDesk()
+      paint()
     })
-
-  window.setInterval(() => {
-    if (state.catalog && !state.refreshing) void refresh()
-  }, 60000)
 })()
