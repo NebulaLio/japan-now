@@ -4419,7 +4419,7 @@ function say(text, btn) {
   const doneLoad = () => { if (btn) btn.classList.remove('loading'); };
   clipId(text).then(id => {
     if (seq !== CLIP.seq) return;
-    const audio = new Audio('voice/' + id.slice(0, 2) + '/' + id.slice(2) + '.mp3');
+    const audio = new Audio('voice/' + id.slice(0, 2) + '/' + id.slice(2) + '.mp3?v=css10');
     CLIP.audio = audio;
     let fell = false;
     const fallback = () => {
