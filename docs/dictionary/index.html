@@ -466,6 +466,7 @@ body:not(.no-ai) .only-no-ai{display:none!important}
 .site-footer{border-top:1px solid var(--line);padding-block:26px 34px;color:var(--ink-3);font-size:13px}
 .site-footer .wrap{display:flex;flex-wrap:wrap;gap:4px 24px;justify-content:space-between}
 .site-footer p{margin:0}
+.speak.loading{opacity:.55}
 .toast-wrap{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;padding:0 16px calc(22px + env(safe-area-inset-bottom,0px));pointer-events:none;z-index:60}
 .toast{background:var(--ink);color:var(--paper);padding:10px 18px;border-radius:12px;font-size:14px;box-shadow:var(--shadow);opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;max-width:520px}
 .toast.show{opacity:1;transform:none}
@@ -621,7 +622,7 @@ html[data-dir="back"]::view-transition-new(root){animation:vtInL .32s cubic-bezi
   </div>
 </header>
 <main id="app"></main>
-<footer class="site-footer"><div class="wrap"><p id="foot-a"></p><p id="foot-b"></p></div></footer>
+<footer class="site-footer"><div class="wrap"><p id="foot-a"></p><p id="foot-b"></p><p id="foot-voice">日語語音：Piper Plus:つくよみちゃん（非公式）</p></div></footer>
 <div class="toast-wrap"><div class="toast" id="toast" role="status" aria-live="polite"></div></div>
 <div class="fab-wrap"><button type="button" class="speak-stop" id="speak-stop" data-speak-stop hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg><span id="speak-stop-label">停止朗讀</span></button><button type="button" class="fab" id="fab" data-fab aria-label="回到頂端" aria-hidden="true" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div>
 <script>
@@ -4354,7 +4355,7 @@ function hidePeek() { clearTimeout(PEEK.timer); PEEK.target = null; if (PEEK.el)
 
 /* ================= voice (Claude voice, else the browser’s) ================= */
 const VOICE = { tts: null, off: false, btn: null, synth: ('speechSynthesis' in window) ? window.speechSynthesis : null };
-const canSpeak = () => VOICE.tts ? !VOICE.off : !!VOICE.synth;
+const canSpeak = () => true;
 function syncVoice() { document.body.classList.toggle('no-voice', !canSpeak()); }
 function markBtn(btn, on) {
   if (!btn) return;
@@ -4368,41 +4369,70 @@ function setSpeaking(on, btn) {
   const fs = $('#speak-stop');
   if (fs) fs.hidden = !on;
 }
+const CLIP = { audio: null, seq: 0 };
+function stopClip() {
+  const a = CLIP.audio;
+  CLIP.audio = null;
+  if (!a) return;
+  a.onended = a.onerror = null;
+  try { a.pause(); } catch (_) {}
+  try { a.removeAttribute('src'); a.load(); } catch (_) {}
+}
 function stopSpeaking() {
+  CLIP.seq++;
+  stopClip();
   setSpeaking(false);
   if (VOICE.tts) VOICE.tts.stop().catch(() => {});
   else if (VOICE.synth) { try { VOICE.synth.cancel(); } catch (_) {} }
+}
+function clipId(text) {
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)).then(buf => {
+    let hex = '';
+    new Uint8Array(buf).slice(0, 8).forEach(b => { hex += b.toString(16).padStart(2, '0'); });
+    return hex;
+  });
+}
+function speakSynth(text, btn, seq) {
+  const sy = VOICE.synth;
+  if (!sy) { if (seq === CLIP.seq) { setSpeaking(false); toast(t('toastNoVoice')); } return; }
+  try {
+    const voices = sy.getVoices() || [];
+    const v = voices.find(x => /^ja([-_]|$)/i.test(x.lang));
+    if (!v && voices.length) { if (seq === CLIP.seq) { setSpeaking(false); toast(t('toastNoVoice')); } return; }
+    sy.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'ja-JP'; u.rate = 0.95;
+    if (v) u.voice = v;
+    u.onend = u.onerror = () => { if (seq === CLIP.seq && VOICE.btn === btn) setSpeaking(false); };
+    sy.speak(u);
+  } catch (_) { if (seq === CLIP.seq) { setSpeaking(false); toast(t('toastNoVoice')); } }
 }
 function say(text, btn) {
   text = String(text || '').slice(0, 1990);
   if (!text) return;
   if (btn && VOICE.btn === btn) { stopSpeaking(); return; }
-  if (VOICE.tts) {
-    if (VOICE.off) { toast(t('toastVoiceOff')); return; }
-    setSpeaking(true, btn);
-    VOICE.tts.speak(text, { language: 'ja' }).then(() => { if (VOICE.btn === btn) setSpeaking(false); }, e => {
-      const code = e && e.code;
-      if (code === 'stopped' && e.reason === 'replaced') return;
-      if (VOICE.btn === btn) setSpeaking(false);
-      if (code === 'not_granted' || code === 'unavailable') { VOICE.off = true; syncVoice(); toast(t('toastVoiceOff')); }
-      else if (code === 'rate_limited' || code === 'busy') toast(t('toastVoiceBusy'));
-    });
-    return;
-  }
-  const sy = VOICE.synth;
-  if (!sy) { toast(t('toastNoVoice')); return; }
-  try {
-    const voices = sy.getVoices() || [];
-    const v = voices.find(x => /^ja([-_]|$)/i.test(x.lang));
-    if (!v && voices.length) { toast(t('toastNoVoice')); return; }
-    sy.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'ja-JP'; u.rate = 0.95;
-    if (v) u.voice = v;
-    u.onend = u.onerror = () => { if (VOICE.btn === btn) setSpeaking(false); };
-    setSpeaking(true, btn);
-    sy.speak(u);
-  } catch (_) { setSpeaking(false); toast(t('toastNoVoice')); }
+  stopClip();
+  if (VOICE.synth) { try { VOICE.synth.cancel(); } catch (_) {} }
+  const seq = ++CLIP.seq;
+  setSpeaking(true, btn);
+  if (btn) btn.classList.add('loading');
+  const doneLoad = () => { if (btn) btn.classList.remove('loading'); };
+  clipId(text).then(id => {
+    if (seq !== CLIP.seq) return;
+    const audio = new Audio('voice/' + id.slice(0, 2) + '/' + id.slice(2) + '.mp3');
+    CLIP.audio = audio;
+    let fell = false;
+    const fallback = () => {
+      if (fell || seq !== CLIP.seq) return;
+      fell = true;
+      doneLoad();
+      if (CLIP.audio === audio) CLIP.audio = null;
+      speakSynth(text, btn, seq);
+    };
+    audio.onended = () => { if (seq === CLIP.seq) { doneLoad(); setSpeaking(false); } };
+    audio.onerror = fallback;
+    audio.play().then(() => { if (seq === CLIP.seq) doneLoad(); }, fallback);
+  }, () => { doneLoad(); speakSynth(text, btn, seq); });
 }
 function initVoice() {
   syncVoice();
