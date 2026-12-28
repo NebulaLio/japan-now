@@ -213,7 +213,7 @@
     tab: "quake",
     quakeFilter: "all",
     warnFilter: "all",
-    openQuake: null,
+    deskOpen: false,
     selected: null,
     query: "",
     mapQuery: "",
@@ -230,7 +230,7 @@
     healthOpen: false,
     now: Date.now(),
   }
-  state.tab = validTab(prefs.tab) ? prefs.tab : state.pins.length ? "pins" : "quake"
+  state.tab = validTab(prefs.tab) ? prefs.tab : state.pins.length ? "pins" : "station"
 
   let map = null
   let mapReady = false
@@ -291,6 +291,11 @@
     star: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
     close: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
     search: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>',
+    temp: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 13.5V5a3 3 0 0 1 6 0v8.5a5 5 0 1 1-6 0ZM12 9v8M18 5h2M18 9h1"/><circle cx="12" cy="17.5" r="1.2"/></svg>',
+    rain: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15a4.5 4.5 0 0 1 .5-9 6.5 6.5 0 0 1 12.2 1 4.1 4.1 0 0 1 1 8M9 13l-2 5M14 13l-3 8M17 17l-1 3"/></svg>',
+    wind: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h8a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-3-3M4 16h10a3 3 0 1 1-3 3"/></svg>',
+    snow: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.34 7l17.32 10M3.34 17 20.66 7M9 3l3 3 3-3M9 21l3-3 3 3M3 10l4-1-1-4M21 14l-4 1 1 4M3 14l4 1-1 4M21 10l-4-1 1-4"/></svg>',
+    quake: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4l2-6 3 14 3-17 3 13 2-4h3"/></svg>',
   }
 
   function icon(name) {
@@ -1195,7 +1200,7 @@
     loadTrend(station.id, latestIso).then((data) => {
       if (state.trend?.sid !== station.id || state.trend.latest !== latestIso) return
       state.trend = { sid: station.id, latest: latestIso, status: data.failed ? "error" : "ok", data }
-      if (state.tab === "station") paintDesk()
+      if (selectedStation()?.id === station.id) paintPick()
     })
   }
 
@@ -1350,9 +1355,9 @@
         if (quake) focusQuake(quake)
       }
     }
-    if (state.selected?.kind === "station" && !state.report.byId.has(state.selected.id)) state.selected = null
+    if (state.selected && !selectedPoint()) clearSelection()
     ensureTrend()
-    if (state.layer === "snow" || (state.tab === "station" && state.rank === "snow")) ensureSnow()
+    if (state.layer === "snow" || (state.deskOpen && state.tab === "station" && state.rank === "snow")) ensureSnow()
   }
 
   /* ═══ Selection & navigation ═════════════════════════════════ */
@@ -1367,59 +1372,92 @@
     return state.report.quakes.find((quake) => quake.id === state.selected.id) ?? null
   }
 
-  function focusStation(station, { fly = true, tab = true } = {}) {
-    state.selected = { kind: "station", id: station.id }
-    if (tab) setTab("station", { silent: true })
-    state.mapQuery = ""
-    $("map-query").value = ""
-    closeFinder()
-    paint()
-    if (fly) flyTo(station.lon, station.lat, 7.4)
+  function selectedPoint() {
+    return selectedStation() || selectedQuake()
+  }
+
+  function focusStation(station, { fly = true } = {}) {
+    if (state.layer === "quake") state.layer = "temp"
+    if (state.layer === "temp" && station.temp == null && station.rain1h != null) state.layer = "rain"
+    selectPoint("station", station.id, fly)
     ensureTrend()
-    writeHash()
   }
 
   function focusQuake(quake, { fly = true } = {}) {
-    state.selected = { kind: "quake", id: quake.id }
-    state.openQuake = quake.id
-    setTab("quake", { silent: true })
-    if (state.layer !== "quake") state.layer = "quake"
-    paint()
-    if (fly) flyTo(quake.lon, quake.lat, 6.2)
+    state.layer = "quake"
+    selectPoint("quake", quake.id, fly)
+  }
+
+  function selectPoint(kind, id, fly) {
+    if (mapReady) map.stop()
+    state.pendingSelect = null
+    state.selected = { kind, id }
+    state.deskOpen = false
+    state.healthOpen = false
+    closeFinder()
+    paintDesk()
+    paintHeader()
+    paintLayers()
+    paintLegend()
+    paintPick()
+    applyLayer()
+    syncSelection()
+    if (fly) centerSelection()
+    else revealPick()
+    showPick(fly && mapReady && map.isMoving())
+    $("pick").focus({ preventScroll: true })
     writeHash()
   }
 
   function clearSelection() {
     if (!state.selected) return
+    const restoreFocus = $("pick").contains(document.activeElement)
     state.selected = null
-    paint()
+    pickMotion?.cancel()
+    paintPick()
+    paintPlace()
+    syncSelection()
+    if (restoreFocus) map?.getCanvas().focus({ preventScroll: true })
     writeHash()
   }
 
-  function setTab(id, { silent = false } = {}) {
+  function closeDesk() {
+    if (!state.deskOpen) return
+    if ($("desk").contains(document.activeElement)) $("desk-toggle").focus({ preventScroll: true })
+    state.deskOpen = false
+    paintDesk()
+    paintPlace()
+    writeHash()
+  }
+
+  function setTab(id) {
     if (!validTab(id)) return
+    const opening = !state.deskOpen
+    if (opening) {
+      clearSelection()
+      closeFinder()
+      state.healthOpen = false
+      paintHealth()
+    }
     state.tab = id
+    state.deskOpen = true
     savePrefs()
     if (id === "station" && state.rank === "snow") ensureSnow()
-    if (!silent) {
-      paintTabs()
-      paintDesk()
-      writeHash()
-      const pane = $("pane")
-      pane.scrollTop = 0
-      if (narrowQuery.matches) {
-        // 手機上整頁捲動：若內容已捲到黏住的分頁列下面，切換後回到新內容開頭
-        const gap = pane.getBoundingClientRect().top - $("tabs").getBoundingClientRect().bottom
-        if (gap < 0) window.scrollBy(0, gap)
-      }
-    }
+    paintPlace()
+    paintTabs()
+    paintDesk()
+    $("pane").scrollTop = 0
+    $(opening ? "desk-close" : "tab-" + id).focus({ preventScroll: true })
+    writeHash()
   }
 
   function setLayer(id) {
     if (!validLayer(id)) return
+    if ((id === "quake") !== (state.layer === "quake")) clearSelection()
     state.layer = id
     savePrefs()
     if (id === "snow") ensureSnow()
+    paintHeader()
     paintLayers()
     paintLegend()
     applyLayer()
@@ -1436,25 +1474,27 @@
     paint()
   }
 
-  function flyTo(lon, lat, zoom, exact = false) {
-    if (!map || !mapReady) return
-    const bottom = narrowQuery.matches ? 140 : 160
-    map.flyTo({
+  function flyTo(lon, lat, zoom, offset = [0, 0]) {
+    if (!mapReady) return
+    // MapLibre's reduced-motion flyTo drops the pixel offset when jumping.
+    map.easeTo({
       center: [lon, lat],
-      zoom: exact ? zoom : Math.max(map.getZoom(), zoom),
-      duration: reduceMotion.matches ? 0 : 900,
-      essential: true,
-      padding: { top: 60, bottom, left: 20, right: 20 },
+      zoom: Math.max(map.getZoom(), zoom),
+      offset,
+      duration: reduceMotion.matches ? 0 : 520,
     })
   }
 
   function fitJapan() {
-    if (!map || !mapReady) return
-    map.fitBounds(JAPAN, { padding: mapPadding(), duration: reduceMotion.matches ? 0 : 800 })
+    clearSelection()
+    closeDesk()
+    if (mapReady) map.fitBounds(JAPAN, { padding: mapPadding(), duration: reduceMotion.matches ? 0 : 650 })
   }
 
   function mapPadding() {
-    return narrowQuery.matches ? { top: 56, bottom: 64, left: 12, right: 12 } : { top: 64, bottom: 72, left: 40, right: 40 }
+    const short = window.innerHeight < 540
+    const margin = narrowQuery.matches ? 20 : 40
+    return { top: short ? 64 : 92, bottom: short ? 64 : narrowQuery.matches ? 150 : 100, left: margin, right: margin }
   }
 
   function toast(message, ms = 3600) {
@@ -1473,10 +1513,9 @@
     const params = new URLSearchParams()
     if (state.selected?.kind === "station") params.set("s", state.selected.id)
     else if (state.selected?.kind === "quake") params.set("q", state.selected.id)
-    const impliedTab = state.selected?.kind === "station" ? "station" : state.selected?.kind === "quake" ? "quake" : null
-    if (state.tab !== impliedTab) params.set("t", state.tab)
+    if (state.deskOpen) params.set("t", state.tab)
     if (state.layer !== "temp") params.set("l", state.layer)
-    if (state.tab === "weather") params.set("c", state.cityCode)
+    if (state.deskOpen && state.tab === "weather") params.set("c", state.cityCode)
     const next = params.toString()
     if (next !== location.hash.slice(1)) history.replaceState(null, "", next ? `#${next}` : location.pathname + location.search)
   }
@@ -1486,18 +1525,15 @@
     const tab = params.get("t")
     const layer = params.get("l")
     const city = params.get("c")
-    if (validLayer(layer)) state.layer = layer
-    if (validTab(tab)) state.tab = tab
-    if (city && CITIES.some((item) => item.code === city)) state.cityCode = city
     const sid = params.get("s")
     const qid = params.get("q")
-    if (sid) {
-      state.tab = validTab(tab) ? tab : "station"
-      state.pendingSelect = { kind: "station", id: sid }
-    } else if (qid) {
-      state.tab = validTab(tab) ? tab : "quake"
-      state.pendingSelect = { kind: "quake", id: qid }
-    }
+    state.selected = null
+    state.pendingSelect = sid ? { kind: "station", id: sid } : qid ? { kind: "quake", id: qid } : null
+    state.deskOpen = validTab(tab) && !state.pendingSelect
+    if (validLayer(layer)) state.layer = layer
+    else if (sid) state.layer = "temp"
+    if (validTab(tab)) state.tab = tab
+    if (city && CITIES.some((item) => item.code === city)) state.cityCode = city
   }
 
   window.addEventListener("hashchange", () => {
@@ -1520,7 +1556,8 @@
     const local = localDiffers
       ? new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now)
       : ""
-    sub.textContent = `${p.mo}月${p.d}日 週${WEEK[p.wd]}${local ? `　本地 ${local}` : ""}`
+    sub.textContent = `${p.mo}月${p.d}日 週${WEEK[p.wd]}`
+    if (local) sub.append(h("span", { class: "local", text: "　本地 " + local }))
   }
 
   function refreshAgo() {
@@ -1539,8 +1576,37 @@
     )
   }
 
+  function paintPlace() {
+    const point = selectedPoint()
+    const city = state.deskOpen && state.tab === "weather" && CITIES.find((item) => item.code === state.cityCode)
+    const at = state.report?.amedasAt
+    const place = $("place")
+    $("place-name").textContent = point?.name || city?.zh || "日本全國"
+    place.title = point ? "回到" + point.name : "顯示全日本"
+    const observed = $("observed")
+    const stale = at && state.now - Date.parse(at) > 40 * 60000
+    observed.classList.toggle("stale", Boolean(stale && !city && state.layer !== "quake"))
+    if (selectedQuake()) observed.textContent = mdhm(point.time)
+    else if (city) observed.textContent = "城市預報"
+    else if (state.layer === "quake") observed.textContent = "地震分布"
+    else if (!at) observed.textContent = state.report || state.refreshError ? "暫無觀測" : "讀取中"
+    else {
+      const stamp = state.layer === "snow" ? Math.floor(Date.parse(at) / HOUR) * HOUR : at
+      observed.textContent = hhmm(stamp) + (stale ? " 延遲" : " 觀測")
+    }
+  }
+
   function paintHeader() {
     const report = state.report
+    paintPlace()
+    const levels = report?.counts.levels ?? []
+    const total = levels.reduce((sum, n) => sum + n, 0)
+    const warnings = $("warnings")
+    warnings.hidden = total === 0
+    warnings.classList.toggle("hot", levels.slice(0, 3).some(Boolean))
+    warnings.title = levels.map((n, i) => n ? LEVELS[5 - i].label + " " + n : "").filter(Boolean).join("、")
+    warnings.setAttribute("aria-label", warnings.title || "氣象警報")
+    $("warning-count").textContent = total
     const box = $("situation")
     clear(box)
     if (!report) {
@@ -1579,7 +1645,6 @@
         const ok = report.sources.find((item) => item.id === "quake")?.ok
         box.append(h("button", { type: "button", class: "sit plain", onclick: () => setTab("quake") }, ok ? "24 小時內無有感地震" : "地震情報暫時取不到"))
       }
-      const levels = report.counts.levels
       const parts = [5, 4, 3, 2]
         .map((level, i) => [level, levels[i]])
         .filter(([, count]) => count > 0)
@@ -1616,8 +1681,9 @@
     paintAlert()
     paintHealth()
     const error = $("error")
-    error.hidden = !state.refreshError
-    error.textContent = state.refreshError || ""
+    const missing = report && !report.stations.length && state.layer !== "quake"
+    error.textContent = state.refreshError || (missing ? "測站資料暫時取不到，稍後會自動重試。" : "")
+    error.hidden = !error.textContent
   }
 
   function paintAlert() {
@@ -1659,6 +1725,7 @@
     const button = $("health")
     button.classList.toggle("bad", sources.length > 0 && good < sources.length)
     $("health-label").textContent = sources.length ? `資料 ${good}/${sources.length}` : "資料"
+    button.setAttribute("aria-label", $("health-label").textContent + "，查看來源")
     button.setAttribute("aria-expanded", state.healthOpen ? "true" : "false")
     const panel = $("health-panel")
     panel.hidden = !state.healthOpen
@@ -1944,21 +2011,9 @@
   }
 
   function quakeRow(quake) {
-    const on = quake.id === selectedQuake()?.id
-    const open = state.openQuake === quake.id
     const button = h(
       "button",
-      {
-        type: "button",
-        class: `row${on ? " on" : ""}`,
-        "aria-expanded": open ? "true" : "false",
-        onclick: () => {
-          if (on && open) {
-            state.openQuake = null
-            paintDesk()
-          } else focusQuake(quake)
-        },
-      },
+      { type: "button", class: "row", onclick: () => focusQuake(quake) },
       qBadge(quake.maxi),
       h(
         "span",
@@ -1986,26 +2041,35 @@
           : null,
       ),
     )
-    if (!open) return h("li", {}, button)
+    return h("li", {}, button)
+  }
+
+  function quakeDetail(quake) {
     return h(
-      "li",
-      {},
-      button,
+      "article",
+      { class: "quake-detail" },
       h(
         "div",
-        { class: "quake-more" },
+        { class: "station-top" },
+        qBadge(quake.maxi),
         h(
-          "dl",
-          {},
-          h("dt", { text: "發生" }),
-          h("dd", { text: `${mdhm(quake.time)}（日本時間）` }),
-          h("dt", { text: "震央" }),
-          h("dd", { text: `北緯 ${quake.lat.toFixed(1)}°　東經 ${quake.lon.toFixed(1)}°` }),
-          quake.nameEn ? [h("dt", { text: "英文" }), h("dd", { text: quake.nameEn })] : null,
-          h("dt", { text: "最大震度" }),
-          h("dd", { text: intensityLabel(quake.maxi) }),
+          "div", {},
+          h("h2", { id: "pick-title", text: quake.name }),
+          h("div", { class: "sub" }, mdhm(quake.time) + " JST　", ago(quake.time)),
         ),
-        quake.prefs.length > 4 ? h("div", { class: "prefs" }, quake.prefs.map((pref) => h("span", {}, qBadge(pref.maxi, true), pref.name))) : null,
+        closePickButton(),
+      ),
+      h(
+        "div", { class: "quake-more" },
+        h(
+          "dl", {},
+          h("dt", { text: "規模" }), h("dd", { class: "num", text: quake.mag == null ? "不明" : "M" + quake.mag.toFixed(1) }),
+          h("dt", { text: "深度" }), h("dd", { text: quake.depthKm == null ? "不明" : quake.depthKm <= 0 ? "極淺" : fmt(quake.depthKm, quake.depthKm < 10 ? 1 : 0) + " km" }),
+          h("dt", { text: "震央" }), h("dd", { text: "北緯 " + quake.lat.toFixed(1) + "°　東經 " + quake.lon.toFixed(1) + "°" }),
+          quake.nameEn ? [h("dt", { text: "英文" }), h("dd", { text: quake.nameEn })] : null,
+          h("dt", { text: "最大震度" }), h("dd", { text: intensityLabel(quake.maxi) }),
+        ),
+        quake.prefs.length ? h("div", { class: "prefs" }, quake.prefs.map((pref) => h("span", {}, qBadge(pref.maxi, true), pref.name))) : null,
       ),
     )
   }
@@ -2158,6 +2222,7 @@
           "aria-pressed": on ? "true" : "false",
           onclick: () => {
             state.cityCode = forecast.code
+            paintPlace()
             savePrefs()
             paintDesk()
             writeHash()
@@ -2264,7 +2329,7 @@
     if (!data || !data.rows.length) {
       box.append(
         h("div", { class: "trend-head" }, h("b", { text: "過去 24 小時" })),
-        h("div", { class: "loading", text: trend?.status === "error" ? "趨勢資料暫時取不到。" : "讀取 24 小時趨勢…" }),
+        h("div", { class: "loading", text: trend?.status === "loading" || !trend ? "讀取 24 小時趨勢…" : "趨勢資料暫時取不到。" }),
       )
       return box
     }
@@ -2496,6 +2561,51 @@
     return box
   }
 
+  function closePickButton() {
+    return h("button", {
+      type: "button", class: "icon-btn", "aria-label": "關閉詳情", title: "關閉（Esc）", onclick: clearSelection,
+    }, icon("close"))
+  }
+
+  function nearbyStations(station) {
+    const near = nearest(station.lat, station.lon, 5, (item) => item.temp != null || item.rain1h != null, station.id)
+    if (!near.length) return null
+    return h(
+      "nav", { class: "nearby", "aria-label": "附近測站" },
+      h("h3", { text: "附近測站" }),
+      h("div", { class: "nearby-list" }, near.map(({ station: item, km }) => {
+        const temp = item.temp != null
+        const value = temp ? fmt(item.temp) + "°" : fmt(item.rain1h) + " mm"
+        const color = temp ? colorFor(SCALES.temp, item.temp) : colorFor(SCALES.rain, item.rain1h)
+        const wind = item.wind == null ? "" : "　" + windFromCode(item.windDir).label + " " + fmt(item.wind) + " m/s"
+        return h(
+          "button",
+          { type: "button", title: item.region + "・" + item.name + wind, onclick: () => focusStation(item) },
+          h("span", { class: "near-name", text: item.name }),
+          h("span", { class: "near-data" }, h("b", { class: "num", style: "color:" + color, text: value }), fmtKm(km)),
+        )
+      })),
+    )
+  }
+
+  function stationSections() {
+    const options = [["now", "即時觀測"], ["trend", "24 小時"], ["nearby", "附近測站"]]
+    return seg(options, state.selected.section || "now", (section) => {
+      const article = $("station-detail")
+      state.selected.section = section
+      article.dataset.section = section
+      article.querySelectorAll(".seg button").forEach((button, i) => {
+        button.setAttribute("aria-pressed", String(options[i][0] === section))
+      })
+      article.scrollTop = 0
+      revealPick()
+      if (!reduceMotion.matches) {
+        const content = article.querySelector(section === "now" ? ".readings" : "." + section)
+        content?.animate([{ opacity: 0.45 }, { opacity: 1 }], { duration: 150, easing: "ease-out" })
+      }
+    }, "測站資料")
+  }
+
   function stationDetail(station) {
     const trend = state.trend?.sid === station.id ? state.trend.data : null
     const daily = trend?.daily
@@ -2512,17 +2622,19 @@
       ["積雪", snow == null ? null : [String(Math.round(snow)), h("small", { text: "cm" })]],
       ["日照", station.sun1h == null ? null : [fmt(station.sun1h), h("small", { text: "小時／1h" })]],
     ].filter(([, value]) => value != null)
-    const near = nearest(station.lat, station.lon, 5, (item) => item.temp != null || item.rain1h != null, station.id)
+    const rainOnly = station.temp == null && station.rain1h != null
+    const value = rainOnly ? station.rain1h : station.temp
+    const scale = rainOnly ? SCALES.rain : SCALES.temp
     return h(
       "article",
-      { class: "station", id: "station-detail" },
+      { class: "station", id: "station-detail", "data-section": state.selected.section || "now" },
       h(
         "div",
         { class: "station-top" },
         h(
           "div",
           {},
-          h("h2", { text: station.name }),
+          h("h2", { id: "pick-title", text: station.name }),
           h(
             "div",
             { class: "sub" },
@@ -2536,47 +2648,37 @@
           { class: "station-actions" },
           h(
             "button",
-            { type: "button", class: "pin", "aria-pressed": pinned ? "true" : "false", onclick: () => togglePin(station.id) },
+            { type: "button", class: "pin", "aria-label": "關注" + station.name, "aria-pressed": pinned ? "true" : "false", onclick: () => togglePin(station.id) },
             icon("star"),
             pinned ? "已關注" : "關注",
           ),
-          h("button", { type: "button", class: "icon-btn", "aria-label": "關閉測站詳情", title: "關閉", onclick: clearSelection }, icon("close")),
+          closePickButton(),
         ),
       ),
+      stationSections(),
       h(
-        "div",
-        { class: "nowline" },
+        "div", { class: "readings" },
         h(
-          "span",
-          { class: "t", style: station.temp == null ? null : `color:${colorFor(SCALES.temp, station.temp)}` },
-          station.temp == null ? "—" : fmt(station.temp),
-          station.temp == null ? null : h("small", { text: "°C" }),
+          "div", { class: "nowline" },
+          h(
+            "span",
+            { class: "t", style: value == null ? null : "color:" + colorFor(scale, value) },
+            value == null ? "—" : fmt(value),
+            value == null ? null : h("small", { text: scale.unit }),
+          ),
+          daily && (daily.max != null || daily.min != null)
+            ? h(
+                "span", { class: "hilo" },
+                h("span", {}, "今日最高 ", h("span", { class: "num hi", text: daily.max == null ? "—" : fmt(daily.max) + "°" }), daily.maxAt ? "　" + daily.maxAt : ""),
+                h("span", {}, "今日最低 ", h("span", { class: "num lo", text: daily.min == null ? "—" : fmt(daily.min) + "°" }), daily.minAt ? "　" + daily.minAt : ""),
+              )
+            : rainOnly ? h("span", { class: "hilo" }, "1 小時雨量") : null,
         ),
-        daily && (daily.max != null || daily.min != null)
-          ? h(
-              "span",
-              { class: "hilo" },
-              h("span", {}, "今日最高 ", h("span", { class: "num hi", text: daily.max == null ? "—" : `${fmt(daily.max)}°` }), daily.maxAt ? `　${daily.maxAt}` : ""),
-              h("span", {}, "今日最低 ", h("span", { class: "num lo", text: daily.min == null ? "—" : `${fmt(daily.min)}°` }), daily.minAt ? `　${daily.minAt}` : ""),
-            )
-          : h("span", { class: "hilo" }, h("span", { text: state.report.amedasAt ? `${hhmm(state.report.amedasAt)} 觀測` : "" })),
+        facts.length ? h("dl", { class: "facts" }, facts.map(([label, value, cls]) => h("div", { class: cls || null }, h("dt", { text: label }), h("dd", {}, value)))) : null,
+        h("div", { class: "reading-time" }, mdhm(state.report.amedasAt) + " JST 觀測"),
       ),
-      facts.length ? h("dl", { class: "facts" }, facts.map(([label, value, cls]) => h("div", { class: cls || null }, h("dt", { text: label }), h("dd", {}, value)))) : null,
       trendView(station),
-      near.length
-        ? h(
-            "div",
-            { class: "section", style: "margin-top:16px" },
-            sectionHead("附近測站"),
-            h(
-              "ul",
-              { class: "rows" },
-              near.map(({ station: item, km }) =>
-                h("li", {}, stationRow(item, { meta: h("span", { class: "meta" }, h("span", { text: fmtKm(km) }), windText(item)) })),
-              ),
-            ),
-          )
-        : null,
+      nearbyStations(station),
     )
   }
 
@@ -2638,7 +2740,6 @@
 
   function stationPane() {
     const report = state.report
-    const selected = selectedStation()
     const query = state.query.trim()
     const matches = query ? searchStations(query, 15) : []
     const input = h("input", {
@@ -2668,10 +2769,9 @@
       }
     })
     return [
-      selected ? stationDetail(selected) : null,
       h("div", { class: "section" }, h("div", { class: "search" }, icon("search"), input)),
       results,
-      selected || !report.stations.length
+      !report.stations.length
         ? null
         : h("p", { class: "note" }, `${sourceOf("amedas")?.detail ?? ""}。現在有雨 ${report.counts.raining} 站、0°C 以下 ${report.counts.freezing} 站。`),
     ]
@@ -2696,6 +2796,9 @@
   }
 
   function paintDesk() {
+    $("desk").hidden = !state.deskOpen
+    $("desk-toggle").setAttribute("aria-expanded", String(state.deskOpen))
+    if (!state.deskOpen) return
     const pane = $("pane")
     const active = document.activeElement
     const keepFocus = active?.id === "station-query"
@@ -2724,21 +2827,20 @@
 
   function paintLayers() {
     const box = $("layers")
-    clear(box)
-    LAYERS.forEach(([id, label], i) => {
+    if (!box.childElementCount) {
+      LAYERS.forEach(([id, label], i) => {
+        box.append(h("button", {
+          type: "button", class: "layer", role: "radio",
+          title: `${label}（${i + 1}）`, onclick: () => setLayer(id),
+        }, icon(id), h("span", { text: label })))
+      })
+    }
+    LAYERS.forEach(([id], i) => {
       const on = state.layer === id
-      box.append(
-        h("button", {
-          type: "button",
-          class: "layer",
-          role: "radio",
-          "aria-checked": on ? "true" : "false",
-          tabindex: on ? "0" : "-1",
-          title: `${label}（${i + 1}）`,
-          text: label,
-          onclick: () => setLayer(id),
-        }),
-      )
+      const button = box.children[i]
+      button.setAttribute("aria-checked", String(on))
+      button.tabIndex = on ? 0 : -1
+      if (on) box.style.setProperty("--active-layer", i)
     })
   }
 
@@ -2818,99 +2920,118 @@
     box.append(legend)
   }
 
+  // Keep the pointer on the projected coordinate, even when the card is shifted
+  // horizontally to fit a corner. Moving the map never moves the controls.
+  const PICK_GAP = 28
+  let pickAbove = true
+  let pickLayout = null
+  let pickMotion = null
+
+  function showPick(travelling) {
+    pickMotion?.cancel()
+    if (reduceMotion.matches) return
+    // Scale from the tip independently from the geographic translation.
+    pickMotion = $("pick").animate(
+      [{ opacity: 0, scale: 0.97 }, { opacity: 1, scale: 1 }],
+      { delay: travelling ? 260 : 0, duration: 180, easing: "cubic-bezier(.2,.8,.2,1)", fill: "backwards" },
+    )
+  }
+
+  function pickBounds() {
+    const width = $("map").clientWidth
+    const height = $("map").clientHeight
+    const edge = $("legend").offsetLeft
+    const top = $("notices").getBoundingClientRect().bottom + 8
+    const bottom = Math.min($("layers").getBoundingClientRect().top, $("legend").getBoundingClientRect().top) - 8
+    const limit = Math.min(height * 0.62, bottom - top - PICK_GAP - 16)
+    const cardHeight = Math.min($("pick").firstElementChild.scrollHeight + 2, Math.floor(limit))
+    pickLayout = { width, height, edge, top, bottom, cardHeight, w: $("pick").offsetWidth }
+    return pickLayout
+  }
+
   function paintPick() {
     const box = $("pick")
-    clear(box)
     const station = selectedStation()
     const quake = selectedQuake()
-    if (station) {
-      const pinned = state.pins.includes(station.id)
-      const snow = snowOf(station.id)
-      box.append(
-        h(
-          "div",
-          { class: "pick glass", role: "group", "aria-label": `${station.name} 即時觀測` },
-          h(
-            "div",
-            { class: "pick-top" },
-            h("h3", {}, station.name, h("span", { class: "region", text: station.region })),
-            h(
-              "div",
-              { class: "pick-actions" },
-              h(
-                "button",
-                {
-                  type: "button",
-                  class: "icon-btn",
-                  "aria-pressed": pinned ? "true" : "false",
-                  "aria-label": pinned ? "取消關注" : "關注這個測站",
-                  title: pinned ? "取消關注" : "關注這個測站",
-                  onclick: () => togglePin(station.id),
-                },
-                icon("star"),
-              ),
-              h("button", { type: "button", class: "icon-btn", "aria-label": "取消選取", title: "取消選取（Esc）", onclick: clearSelection }, icon("close")),
-            ),
-          ),
-          h(
-            "div",
-            { class: "pick-vals" },
-            station.temp != null ? h("span", { class: "t" }, fmt(station.temp), h("small", { text: "°C" })) : null,
-            windText(station),
-            station.rain1h != null ? h("span", {}, "雨 ", h("span", { class: "num", text: fmt(station.rain1h) }), " mm") : null,
-            station.humidity != null ? h("span", {}, "濕度 ", h("span", { class: "num", text: Math.round(station.humidity) }), "%") : null,
-            snow != null && snow > 0 ? h("span", {}, "積雪 ", h("span", { class: "num", text: Math.round(snow) }), " cm") : null,
-          ),
-          h(
-            "div",
-            { class: "pick-foot" },
-            h("span", { text: state.report.amedasAt ? `${hhmm(state.report.amedasAt)} 觀測` : "" }),
-            narrowQuery.matches
-              ? h(
-                  "button",
-                  {
-                    type: "button",
-                    onclick: () => {
-                      if (state.tab !== "station") setTab("station")
-                      requestAnimationFrame(() => $("station-detail")?.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "start" }))
-                    },
-                  },
-                  "24 小時趨勢 ↓",
-                )
-              : null,
-          ),
-        ),
-      )
-    } else if (quake) {
-      box.append(
-        h(
-          "div",
-          { class: "pick glass quake", role: "group", "aria-label": `${quake.name} 地震` },
-          h(
-            "div",
-            { class: "pick-top" },
-            qBadge(quake.maxi),
-            h(
-              "div",
-              {},
-              h("h3", { text: quake.name }),
-              h(
-                "div",
-                { class: "pick-vals", style: "margin-top:2px" },
-                h("span", { class: "num", text: quake.mag == null ? "規模不明" : `M${quake.mag.toFixed(1)}` }),
-                h("span", { text: quake.depthKm == null ? "深度不明" : `深度 ${fmt(quake.depthKm, 0)} km` }),
-              ),
-            ),
-            h(
-              "div",
-              { class: "pick-actions" },
-              h("button", { type: "button", class: "icon-btn", "aria-label": "取消選取", title: "取消選取（Esc）", onclick: clearSelection }, icon("close")),
-            ),
-          ),
-          h("div", { class: "pick-foot" }, h("span", {}, `${mdhm(quake.time)}　`, ago(quake.time))),
-        ),
-      )
+    if (!station && !quake) {
+      pickLayout = null
+      box.hidden = true
+      clear(box)
+      return
     }
+    const point = station || quake
+    const scroll = box.dataset.id === point.id ? box.firstElementChild?.scrollTop ?? 0 : 0
+    const focus = document.activeElement
+    const keepFocus = box.contains(focus) && focus !== box
+    box.dataset.id = point.id
+    box.className = station ? "station-pick" : "quake-pick"
+    box.replaceChildren(station ? stationDetail(station) : quakeDetail(quake))
+    box.hidden = false
+    positionPick()
+    box.firstElementChild.scrollTop = scroll
+    if (keepFocus) {
+      const target = focus.classList.contains("pin") ? box.querySelector(".pin") : box
+      target?.focus({ preventScroll: true })
+    }
+  }
+
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value))
+
+  function positionPick(event) {
+    const box = $("pick")
+    if (box.hidden) return
+    const point = selectedPoint()
+    if (!point) return
+    // Layout changes are measured on render/resize, outside the pan loop.
+    const { width, height, top, bottom, edge, cardHeight, w } = event?.type === "move" && pickLayout ? pickLayout : pickBounds()
+    const p = mapReady ? map.project([point.lon, point.lat]) : null
+    const x = p ? p.x : width / 2
+    const left = clamp(x - w / 2, edge, width - edge - w)
+    let h = cardHeight
+    if (p) {
+      const above = p.y - top - PICK_GAP
+      const below = bottom - p.y - PICK_GAP
+      if (pickAbove && above < h && below > above) pickAbove = false
+      else if (!pickAbove && below < h && above > below) pickAbove = true
+      // During dragging and late data loads, scroll inside the card instead
+      // of obscuring the header or the layer controls.
+      h = Math.min(h, Math.floor(pickAbove ? above : below))
+    }
+    h = Math.max(108, h)
+    const y = !p ? (height - h) / 2 : pickAbove ? p.y - PICK_GAP - h : p.y + PICK_GAP
+    box.firstElementChild.style.maxHeight = h - 2 + "px"
+    box.classList.toggle("below", !pickAbove)
+    box.classList.toggle("anchored", Boolean(p))
+    box.style.visibility = p && (x < 0 || x > width || p.y < 0 || p.y > height) ? "hidden" : ""
+    box.style.setProperty("--tip", clamp(x - left, 20, w - 20) + "px")
+    box.style.transform = "translate3d(" + Math.round(left) + "px," + Math.round(y) + "px,0)"
+  }
+
+  // Searching and shared URLs place the marker below the card. A direct tap
+  // keeps the current zoom and only pans by the missing space at an edge.
+  function centerSelection() {
+    const point = selectedPoint()
+    if (!mapReady || !point) return
+    const { height, top, bottom, cardHeight } = pickBounds()
+    pickAbove = true
+    const y = Math.min(bottom - 16, (top + bottom + cardHeight + PICK_GAP) / 2)
+    flyTo(point.lon, point.lat, selectedStation() ? 7.4 : 6.2, [0, y - height / 2])
+    positionPick()
+  }
+
+  function revealPick() {
+    const point = selectedPoint()
+    if (!mapReady || !point) return
+    const { width, edge, top, bottom, cardHeight } = pickBounds()
+    const p = map.project([point.lon, point.lat])
+    const space = cardHeight + PICK_GAP
+    pickAbove = p.y >= top + space || (p.y > bottom - space && p.y >= (top + bottom) / 2)
+    const x = clamp(p.x, edge + 20, width - edge - 20)
+    const y = pickAbove ? clamp(p.y, top + space, bottom - 16) : clamp(p.y, top + 16, bottom - space)
+    if (x !== p.x || y !== p.y) {
+      map.panBy([p.x - x, p.y - y], { duration: reduceMotion.matches ? 0 : 220 })
+    }
+    positionPick()
   }
 
   /* 地圖搜尋 */
@@ -2932,7 +3053,7 @@
     input.setAttribute("aria-expanded", "true")
     const matches = suggestions()
     if (!matches.length) {
-      list.append(h("li", { class: "none", text: "找不到這個測站或地區" }))
+      list.append(h("li", { class: "none", text: state.report.stations.length ? "找不到這個測站或地區" : "測站資料暫時取不到" }))
       return
     }
     matches.forEach((station, i) => {
@@ -2966,6 +3087,8 @@
 
   function closeFinder() {
     $("finder").classList.remove("open")
+    state.mapQuery = ""
+    $("map-query").value = ""
     state.suggestIndex = -1
     paintSuggest()
   }
@@ -3056,9 +3179,13 @@
 
   const RADIUS = ["interpolate", ["linear"], ["zoom"], 4, 2.6, 6, 3.8, 8, 5.6, 10, 8]
 
+  let appliedLayer = null
   function applyLayer() {
     if (!map || !mapReady) return
     const layer = state.layer
+    const key = layer === "rain" ? layer + state.rainMode : layer
+    if (appliedLayer === key) return
+    appliedLayer = key
     const show = (id, on) => map.setLayoutProperty(id, "visibility", on ? "visible" : "none")
     const circles = "stations-circle"
     const labels = "stations-label"
@@ -3105,12 +3232,12 @@
   function syncMap() {
     if (!map || !mapReady) return
     const snowKey = `${snowCache.stamp}:${snowCache.values?.size ?? 0}`
-    if (state.report !== syncedReport || snowKey !== syncedSnow) {
+    if (state.report?.stations !== syncedReport?.stations || snowKey !== syncedSnow) {
       map.getSource("stations")?.setData(stationFeatures())
-      map.getSource("quakes")?.setData(quakeFeatures())
-      syncedReport = state.report
       syncedSnow = snowKey
     }
+    if (state.report?.quakes !== syncedReport?.quakes) map.getSource("quakes")?.setData(quakeFeatures())
+    syncedReport = state.report
     applyLayer()
     syncSelection()
     syncPulse()
@@ -3181,23 +3308,15 @@
       maxZoom: 12,
       dragRotate: false,
       pitchWithRotate: false,
-      cooperativeGestures: narrowQuery.matches,
       locale: {
-        "CooperativeGesturesHandler.WindowsHelpText": "按住 Ctrl 並捲動來縮放地圖",
-        "CooperativeGesturesHandler.MacHelpText": "按住 ⌘ 並捲動來縮放地圖",
-        "CooperativeGesturesHandler.MobileHelpText": "用兩根手指移動地圖",
         "NavigationControl.ZoomIn": "放大",
         "NavigationControl.ZoomOut": "縮小",
       },
     })
     map.touchZoomRotate.disableRotation()
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right")
-    narrowQuery.addEventListener("change", (event) => {
-      if (event.matches) map.cooperativeGestures.enable()
-      else map.cooperativeGestures.disable()
-      paintLegend()
-      paintPick()
-    })
+    map.on("move", positionPick)
+    narrowQuery.addEventListener("change", paintLegend)
     map.on("load", () => {
       const base = map.getStyle().layers.find((layer) => layer.type === "symbol" && Array.isArray(layer.layout?.["text-font"]) && layer.layout["text-font"].every((item) => typeof item === "string"))
       if (base) labelFont = base.layout["text-font"]
@@ -3309,21 +3428,30 @@
         },
       })
       const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: "sokkou-popup", maxWidth: "280px" })
+      let hovered = ""
       const hideTip = () => {
         map.getCanvas().style.cursor = ""
-        popup.remove()
+        if (hovered) popup.remove()
+        hovered = ""
       }
-      for (const layerId of ["stations-circle", "wind-arrow", "quakes-core", "quakes-glow"]) {
-        map.on("mousemove", layerId, (event) => {
-          const feature = event.features?.[0]
-          if (!feature) return
-          map.getCanvas().style.cursor = "pointer"
-          if (!hoverCapable.matches) return
-          popup.setLngLat(event.lngLat).setDOMContent(tipNode(feature.properties, state.layer)).addTo(map)
-        })
-        map.on("mouseleave", layerId, hideTip)
-      }
+      map.on("mousemove", (event) => {
+        if (!hoverCapable.matches || map.isMoving()) return
+        const layers = state.layer === "quake"
+          ? ["quakes-core", "quakes-glow", "quakes-label"]
+          : [state.layer === "wind" ? "wind-arrow" : "stations-circle", "stations-label"]
+        const [feature] = map.queryRenderedFeatures(event.point, { layers })
+        if (!feature) return hideTip()
+        map.getCanvas().style.cursor = "pointer"
+        if (state.selected || state.deskOpen) return
+        const key = state.layer + ":" + state.rainMode + ":" + feature.properties.id
+        if (hovered === key) return
+        hovered = key
+        popup.setLngLat(feature.geometry.coordinates).setDOMContent(tipNode(feature.properties, state.layer)).addTo(map)
+      })
+      map.on("mouseout", hideTip)
+      map.on("movestart", hideTip)
       map.on("click", (event) => {
+        if (state.deskOpen) closeDesk()
         const pad = hoverCapable.matches ? 4 : 12
         const box = [
           [event.point.x - pad, event.point.y - pad],
@@ -3331,6 +3459,10 @@
         ]
         const layers = state.layer === "quake" ? ["quakes-core", "quakes-glow"] : ["wind-arrow", "stations-circle"]
         const features = map.queryRenderedFeatures(box, { layers: layers.filter((id) => map.getLayoutProperty(id, "visibility") !== "none") })
+        if (!features.length) {
+          const label = state.layer === "quake" ? "quakes-label" : "stations-label"
+          features.push(...map.queryRenderedFeatures(event.point, { layers: [label] }))
+        }
         let best = null
         let bestD = Infinity
         for (const feature of features) {
@@ -3356,6 +3488,7 @@
       $("map-fallback").hidden = true
       syncMap()
       map.resize()
+      centerSelection()
     })
     map.on("error", (event) => {
       if (!mapReady && /style|Failed to fetch/i.test(String(event?.error?.message ?? ""))) {
@@ -3366,7 +3499,12 @@
     window.setTimeout(() => {
       if (!mapReady) $("map-fallback").hidden = false
     }, 12000)
-    new ResizeObserver(() => map?.resize()).observe($("map"))
+    new ResizeObserver(() => {
+      map.resize()
+      if (mapReady && selectedPoint()) centerSelection()
+    }).observe($("map"))
+    const layout = new ResizeObserver(positionPick)
+    for (const id of ["pick", "notices", "legend"]) layout.observe($(id))
   }
 
   function showMe(lat, lon) {
@@ -3430,14 +3568,26 @@
 
   $("refresh").addEventListener("click", () => void refresh({ force: true }))
   $("fit").addEventListener("click", fitJapan)
+  $("place").addEventListener("click", () => selectedPoint() ? centerSelection() : fitJapan())
+  $("desk-toggle").addEventListener("click", () => state.deskOpen ? closeDesk() : setTab(state.tab))
+  $("skip").addEventListener("click", () => setTab(state.tab))
+  $("warnings").addEventListener("click", () => setTab("warning"))
+  $("desk-close").addEventListener("click", closeDesk)
   $("locate").addEventListener("click", locate)
   $("finder-toggle").addEventListener("click", openFinder)
+  $("finder-close").addEventListener("click", () => {
+    closeFinder()
+    $("finder-toggle").focus({ preventScroll: true })
+  })
   $("health").addEventListener("click", (event) => {
     event.stopPropagation()
+    closeFinder()
+    closeDesk()
     state.healthOpen = !state.healthOpen
     paintHealth()
   })
-  document.addEventListener("click", (event) => {
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest("#finder") && ($("finder").classList.contains("open") || state.mapQuery)) closeFinder()
     if (state.healthOpen && !event.target.closest("#health-panel, #health")) {
       state.healthOpen = false
       paintHealth()
@@ -3445,12 +3595,19 @@
   })
 
   const mapQuery = $("map-query")
+  mapQuery.addEventListener("focus", () => {
+    closeDesk()
+    state.healthOpen = false
+    paintHealth()
+    $("finder").classList.add("open")
+  })
   mapQuery.addEventListener("input", () => {
     state.mapQuery = mapQuery.value
     state.suggestIndex = mapQuery.value.trim() ? 0 : -1
     paintSuggest()
   })
   mapQuery.addEventListener("keydown", (event) => {
+    if (event.isComposing) return
     const matches = suggestions()
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (!matches.length) return
@@ -3473,10 +3630,8 @@
       closeFinder()
     }
   })
-  mapQuery.addEventListener("blur", () => {
-    window.setTimeout(() => {
-      if (!state.mapQuery.trim()) closeFinder()
-    }, 120)
+  $("finder").addEventListener("focusout", (event) => {
+    if (event.relatedTarget && !$("finder").contains(event.relatedTarget)) closeFinder()
   })
 
   document.addEventListener("keydown", (event) => {
@@ -3487,7 +3642,8 @@
       if (state.healthOpen) {
         state.healthOpen = false
         paintHealth()
-      } else if (!typing) clearSelection()
+      } else if (state.deskOpen && !typing) closeDesk()
+      else if (!typing) clearSelection()
       return
     }
     if (typing) return
@@ -3511,7 +3667,11 @@
     refreshAgo()
   }, 15000)
   paint()
-  initMap()
+  try {
+    initMap()
+  } catch {
+    $("map-fallback").hidden = false
+  }
 
   fetch("stations.json")
     .then((response) => {

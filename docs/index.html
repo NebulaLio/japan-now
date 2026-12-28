@@ -9,10 +9,8 @@
       content="全日本即時觀測：アメダス氣溫、雨量、風、積雪，地震、海嘯與氣象警報，可關注常用地點、看 24 小時趨勢與一週預報。資料來自日本氣象廳公開網。"
     />
     <meta name="theme-color" content="#14110e" />
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='3' fill='%23e23b2f'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-size='18' fill='white' font-family='serif'%3E%E6%B8%AC%3C/text%3E%3C/svg%3E"
-    />
+    <link rel="icon" type="image/png" sizes="1024x1024" href="assets/logo.png" />
+    <link rel="apple-touch-icon" href="assets/logo.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="preconnect" href="https://www.jma.go.jp" crossorigin />
@@ -24,70 +22,91 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <a class="skip" href="#desk">跳到觀測欄</a>
+    <button type="button" class="skip" id="skip">跳到觀測欄</button>
     <div class="app">
       <header class="top">
-        <a class="brand" href="./" aria-label="測候 回到預設畫面">
-          <span class="seal" aria-hidden="true">測</span>
-          <span class="wordmark"><b>測候</b><small>日本即時觀測</small></span>
-        </a>
-        <nav class="situation" id="situation" aria-label="目前情勢"></nav>
-        <div class="clock" aria-live="off">
-          <span class="clock-time" id="clock-time">--:--:--</span>
-          <span class="clock-sub" id="clock-sub">日本時間</span>
+        <div class="mast glass">
+          <a class="brand" href="./" aria-label="測候 回到預設畫面">
+            <img class="logo" src="assets/logo.png" width="44" height="44" alt="" />
+            <span class="wordmark"><b>測候</b><small>日本即時觀測</small></span>
+          </a>
+          <button type="button" class="desk-toggle" id="desk-toggle" aria-label="觀測總覽" aria-expanded="false" aria-controls="desk" title="觀測總覽">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+            <span>觀測</span>
+          </button>
+          <button type="button" id="warnings" aria-label="氣象警報" aria-controls="desk" title="氣象警報" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 5-2 6-2.5 8.5h17C20 14 18 13 18 8ZM10 20a2.5 2.5 0 0 0 4 0"/></svg>
+            <span id="warning-count" class="num"></span>
+          </button>
         </div>
-        <div class="sync">
-          <button type="button" class="pill-btn health" id="health" aria-expanded="false" aria-controls="health-panel">
-            <span class="health-dot" aria-hidden="true"></span><span class="health-label" id="health-label">資料</span>
+        <div class="clock glass" aria-live="off">
+          <button type="button" id="place" title="顯示全日本">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg>
+            <span><b id="place-name">日本全國</b><small id="observed">讀取中</small></span>
           </button>
-          <button type="button" class="pill-btn refresh" id="refresh" aria-label="立即更新">
-            <svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="track" cx="10" cy="10" r="8" /><circle class="left" id="ring-left" cx="10" cy="10" r="8" /></svg>
-            <span class="refresh-label" id="refresh-label">更新</span>
-          </button>
-          <div class="popover" id="health-panel" hidden></div>
+          <div class="time">
+            <span class="clock-time" id="clock-time">--:--:--</span>
+            <span class="clock-sub" id="clock-sub">日本時間</span>
+          </div>
+        </div>
+        <div class="commands glass">
+          <div class="finder" id="finder">
+            <button type="button" class="finder-toggle" id="finder-toggle" aria-label="搜尋測站">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>
+            </button>
+            <div class="finder-field">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>
+              <input id="map-query" type="search" placeholder="搜尋測站或地區" aria-label="搜尋測站或地區" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="suggest" aria-autocomplete="list"/>
+              <kbd>/</kbd>
+              <button type="button" id="finder-close" aria-label="關閉搜尋"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+            </div>
+            <ul class="suggest" id="suggest" role="listbox" hidden></ul>
+          </div>
+          <div class="sync">
+            <button type="button" class="health" id="health" aria-label="資料來源" title="資料來源" aria-expanded="false" aria-controls="health-panel">
+              <span class="health-dot" aria-hidden="true"></span><span class="health-label" id="health-label">資料</span>
+            </button>
+            <button type="button" class="refresh" id="refresh" aria-label="立即更新">
+              <svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="track" cx="10" cy="10" r="8"/><circle class="left" id="ring-left" cx="10" cy="10" r="8"/></svg>
+              <span class="refresh-label" id="refresh-label">更新</span>
+            </button>
+            <div class="popover" id="health-panel" hidden></div>
+          </div>
         </div>
       </header>
-      <div class="alert" id="alert" role="alert" hidden></div>
-      <p class="error" id="error" hidden></p>
-      <main>
-        <aside id="desk" aria-label="觀測欄">
-          <div class="desk-head">
+      <div id="notices">
+        <div class="alert" id="alert" role="alert" hidden></div>
+        <p class="error" id="error" hidden></p>
+      </div>
+      <aside id="desk" aria-label="觀測總覽" hidden>
+        <div class="desk-head">
+          <div class="desk-title">
             <div class="ext-head" id="ext-head"><h2>全國極值</h2><span>讀取中</span></div>
-            <div class="extremes" id="extremes"></div>
+            <button type="button" class="icon-btn" id="desk-close" aria-label="關閉觀測總覽">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
           </div>
-          <div class="tabs" id="tabs" role="tablist" aria-label="觀測欄分頁"></div>
-          <div class="desk-scroll" id="pane" role="tabpanel" tabindex="-1"></div>
-        </aside>
-        <section class="stage" aria-label="日本即時觀測地圖">
-          <div id="map" class="map"></div>
-          <div class="map-top">
-            <div class="layers glass" id="layers" role="radiogroup" aria-label="地圖圖層"></div>
-            <div class="tools">
-              <button type="button" class="tool glass" id="locate" title="找離我最近的測站">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></svg><span class="tool-label">附近</span>
-              </button>
-              <button type="button" class="tool glass" id="fit" title="顯示全日本">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg><span class="tool-label">全圖</span>
-              </button>
-              <div class="finder" id="finder">
-                <button type="button" class="tool glass finder-toggle" id="finder-toggle" aria-label="搜尋測站">
-                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" /><path d="m20 20-4.5-4.5" /></svg>
-                </button>
-                <div class="finder-field">
-                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" /><path d="m20 20-4.5-4.5" /></svg>
-                  <input id="map-query" type="search" placeholder="搜尋測站或地區　/" aria-label="搜尋測站或地區" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="suggest" aria-autocomplete="list" />
-                </div>
-                <ul class="suggest" id="suggest" role="listbox" hidden></ul>
-              </div>
-            </div>
-          </div>
-          <div class="map-bottom">
-            <div id="pick"></div>
-            <div id="legend"></div>
-          </div>
-          <div class="toast glass" id="toast" role="status" aria-live="polite" hidden></div>
-          <p class="map-fallback" id="map-fallback" hidden>地圖底圖暫時載入不到，觀測欄仍可用。</p>
-        </section>
+          <div class="extremes" id="extremes"></div>
+          <nav class="situation" id="situation" aria-label="目前情勢"></nav>
+        </div>
+        <div class="tabs" id="tabs" role="tablist" aria-label="觀測欄分頁"></div>
+        <div class="desk-scroll" id="pane" role="tabpanel" tabindex="0"></div>
+      </aside>
+      <main class="stage" aria-label="日本即時觀測地圖">
+        <div id="map" class="map"></div>
+        <div class="tools glass">
+          <button type="button" class="tool" id="locate" title="找離我最近的測站" aria-label="附近">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+          </button>
+          <button type="button" class="tool" id="fit" title="顯示全日本" aria-label="全圖">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          </button>
+        </div>
+        <div id="legend"></div>
+        <div class="layers glass" id="layers" role="radiogroup" aria-label="地圖圖層"></div>
+        <div id="pick" role="region" aria-labelledby="pick-title" tabindex="-1" hidden></div>
+        <div class="toast glass" id="toast" role="status" aria-live="polite" hidden></div>
+        <p class="map-fallback" id="map-fallback" hidden>地圖底圖暫時載入不到，仍可搜尋測站或開啟觀測總覽。</p>
       </main>
     </div>
     <script src="vendor/maplibre-gl.js"></script>
