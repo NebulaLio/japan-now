@@ -1,0 +1,4 @@
+data/*.js -text -diff linguist-generated=true
+data/*.gz binary
+audio/**/*.mp3 binary
+reading/**/*.mp3 binary

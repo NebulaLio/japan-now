@@ -43,11 +43,11 @@
 
 ## 同站收錄 · NebulaStudio 日語辭典
 
-[開啟日語辭典](https://nebulalio.github.io/japan-now/dictionary/)試著輸入 `benkyou`。除了「勉強」的假名和發音，還能看到中日文意思的差異、例句與相關詞。想複習時，點星號收進這台裝置的單字本。
+[開啟日語辭典](https://nebulalio.github.io/japan-now/dictionary/)，試著輸入 `benkyou`。在「勉強」的詞條裡聽日語發音、看音調圖，對照中日文意思的差異。點「學習室」練習活用和例句，或點星號收進這台裝置的單字本。
 
 ![搜尋 benkyou 後的勉強詞條，含假名、朗讀、中英解釋與例句](readme-assets/dictionary.webp)
 
-辭典是獨立靜態頁，收錄 2,469 個詞條，另有五十音和內嵌日語語音。詳見[辭典說明](docs/dictionary/README.md)。
+辭典收錄 **214,522 個詞條、21,170 則例句**，另有五十音、526 項文法和 6 篇有聲讀物。點喇叭即可聽 Google Aoede 日語女聲朗讀。詳見[辭典說明與離線使用方式](docs/dictionary/README.md)。
 
 ## 本機預覽
 
